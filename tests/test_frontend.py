@@ -548,7 +548,7 @@ def test_new_effects_are_menu_items_gated_on_a_loaded_track(qtbot: QtBot, tmp_pa
     submenus.pop("Noise Reduction", None)  # a submenu of its own, not an effect group
     assert set(submenus) == {spec.group for spec in effects.SPECS.values()}
     in_menu = {a.objectName() for menu in submenus.values() for a in menu.actions()}
-    assert in_menu == set(effects.SPECS)
+    assert in_menu == set(effects.SPECS) | {"ai_declip"}  # AI Declip sits in the AI group too
     assert all(not window.commands[name].isEnabled() for name in effects.SPECS)  # nothing loaded
     path = tmp_path / "voice.wav"
     make_audio(path)

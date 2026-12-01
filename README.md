@@ -35,13 +35,31 @@ Na macOS použite linuxové príkazy; Python môžete spustiť ako `python3`. Pr
    automaticky zastaví; bez výberu prehrávanie pokračuje cez celú stopu. Ctrl
    + koliesko alebo tlačidlá Zoom menia mierku, koliesko posúva čas.
 3. **Transport → Play** spustí audio a **Stop** ho zastaví cez systémový výstup. Stopa má Mute, Solo, Gain a Pan. Pri jednej stope Solo nemení výsledný zvuk.
-4. **Effects** ponúka gain, low-pass, high-pass, band-pass, základné odšumenie a voliteľné AI operácie. Efekty sa aplikujú na označený úsek, alebo na celú stopu, ak nie je nič označené. **Edit** ponúka Undo/Redo (Ctrl+Z / Ctrl+Y), Cut, Copy, Paste, Delete, Trim to Selection, Silence, Fade In/Out, správu labelov a Preferences. **Effects** obsahuje okrem základných efektov aj podmenu s efektmi ako v Audacity: Normalize, Compressor, Limiter, Noise Gate, Bass and Treble, Parametric EQ, Notch Filter, Echo, Phaser, Wahwah, Tremolo, Distortion, Invert a Reverse. Všetky zachovávajú dĺžku zvuku, a preto fungujú aj na výbere; parametre sa zadávajú v dialógu. **Generate** vloží tón, ticho alebo šum na kurzor (v prázdnom projekte vytvorí novú stopu). **Analyze → Statistics** zobrazí peak, RMS, DC offset, počet orezaných vzoriek a dominantnú frekvenciu. **View → Show Spectrogram** prepne priebeh na spektrogram. **Transport → Loop Playback** opakuje výber alebo celú stopu a **Output Device** vyberá výstupné zariadenie.
+4. **Effects** ponúka gain, low-pass, high-pass, band-pass, základné odšumenie, podmenu **Noise Reduction** (Get Noise Profile, Reduce Noise) a podmenu **AI Restoration** (AI Denoise, AI Dereverb, Speech Gate (VAD), AI Source Isolation, AI Declip; vyžadujú voliteľné balíky, pozri nižšie). Efekty sa aplikujú na označený úsek, alebo na celú stopu, ak nie je nič označené. **Edit** ponúka Undo/Redo (Ctrl+Z / Ctrl+Y), Cut, Copy, Paste, Delete, Trim to Selection, Silence, Fade In/Out, správu labelov a Preferences. **Effects** obsahuje okrem základných efektov aj podmenu s efektmi ako v Audacity: Normalize, Compressor, Limiter, Noise Gate, Bass and Treble, Parametric EQ, Notch Filter, Echo, Phaser, Wahwah, Tremolo, Distortion, Invert a Reverse. Všetky zachovávajú dĺžku zvuku, a preto fungujú aj na výbere; parametre sa zadávajú v dialógu. **Generate** vloží tón, ticho alebo šum na kurzor (v prázdnom projekte vytvorí novú stopu). **Analyze → Statistics** zobrazí peak, RMS, DC offset, počet orezaných vzoriek a dominantnú frekvenciu. **View → Show Spectrogram** prepne priebeh na spektrogram. **Transport → Loop Playback** opakuje výber alebo celú stopu a **Output Device** vyberá výstupné zariadenie.
 5. **File → Export** uloží výsledok do nového audio súboru. Export zohľadní Mute, Gain a Pan. Pôvodný vstupný súbor sa nedá prepísať cez Export.
 
 Podporované formáty čítania a zápisu sú WAV, FLAC, OGG/Opus, AIFF, AU, CAF a
 MP3; konkrétne kodeky závisia od nainštalovaného `libsndfile`. Dialóg exportu
 ponúka voľbu formátu podľa prípony. Náhľadové WAV súbory vznikajú v dočasnom
 adresári.
+
+## Voliteľné AI efekty
+
+Efekty v podmenu **AI Restoration** používajú predtrénované modely spustené lokálne. Základná aplikácia funguje aj bez nich; bez balíkov AI efekt zlyhá s hláškou o inštalácii a audio sa nezmení.
+
+1. Vytvorte prostredie a nainštalujte základ a balíky AI (`audamix/requirements-ai.txt`):
+
+   ```bash
+   python -m venv .venv-ai
+   .venv-ai/bin/pip install -r audamix/requirements-ai.txt pytest pytest-qt
+   .venv-ai/bin/pip install -e .
+   ```
+
+2. **AI Dereverb** potrebuje balík `sgmse`. Ten nie je úplný na PyPI, inštaluje sa z upstream zdrojov: `git clone https://github.com/sp-uhh/sgmse` a potom `.venv-ai/bin/pip install --no-deps <cesta>`.
+3. Checkpoint SGMSE+ (EARS-Reverb) stiahnite podľa `OMISSIONS.md` a nastavte `AUDAMIX_DEREVERB_CKPT` na jeho cestu.
+4. Testy: `.venv/bin/python -m pytest tests/` (bez AI) a `.venv-ai/bin/python -m pytest tests/` (s AI; reálne testy modelov sa preskočia, ak chýbajú balíky alebo checkpoint).
+
+Licencie modelov a ich zdroje sú v `OMISSIONS.md`. Váhy modelov sa nepridávajú do repozitára.
 
 ## Projekt
 

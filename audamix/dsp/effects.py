@@ -8,12 +8,52 @@ and :func:`apply_effect` validates parameters and runs one effect by name.
 
 from __future__ import annotations
 
+import math
+import warnings
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 from scipy import signal
 from scipy.ndimage import maximum_filter1d, minimum_filter1d, uniform_filter1d
+
+from audamix.dsp.bandwidth import detect_cutoff, replace_above
+
+AI_GROUP = "AI Restoration"
+AI_INSTALL_HINT = "pip install -r audamix/requirements-ai.txt"
+
+
+class EffectNotice(UserWarning):
+    """Status text from an effect; the frontend shows it in the status line."""
+
+
+def is_ai_effect(name: str) -> bool:
+    """True for effects in the AI group. Reads SPECS at call time so tests can add fakes."""
+    spec = SPECS.get(name)
+    return spec is not None and spec.group == AI_GROUP
+
+
+def _audio_ai(title: str) -> Any:
+    """The shared AudioAI instance from the model cache. Torch is imported only here."""
+    from audamix.ai import model_cache
+
+    def load() -> Any:
+        try:
+            from audamix.ai.audio_ai import AudioAI
+        except ImportError as exc:
+            raise RuntimeError(f"{title} needs the optional AI packages: {AI_INSTALL_HINT}") from exc
+        return AudioAI()
+
+    return model_cache.get("audio_ai", load)
+
+
+def _blend(dry: np.ndarray, wet: np.ndarray, strength: float) -> np.ndarray:
+    """Dry/wet mix of section 2.5 of AI_EFFECTS_SPEC.md: strength is a percentage."""
+    s = strength / 100.0
+    if s >= 1.0:
+        return np.asarray(wet, dtype=np.float64)
+    return (1.0 - s) * np.asarray(dry, dtype=np.float64) + s * np.asarray(wet, dtype=np.float64)
 
 
 @dataclass(frozen=True)
@@ -28,6 +68,7 @@ class Param:
     kind: str = "float"  # "float", "int" (whole number) or "bool" (stored as 0.0 / 1.0)
     step: float | None = None  # arrow-key / wheel step; None means 10 ** -decimals
     max_nyquist: bool = False  # maximum is also capped just below half the sample rate
+    labels: tuple[str, ...] = ()  # names of the options for kind="choice" (index = value)
 
 
 @dataclass(frozen=True)
@@ -261,6 +302,128 @@ def reverse(samples: np.ndarray, rate: int) -> np.ndarray:
     return np.asarray(samples, dtype=np.float64)[::-1].copy()
 
 
+# --- AI restoration (needs the optional packages; imports are inside the functions) ------------
+
+def ai_denoise(samples: np.ndarray, rate: int, strength: float = 100.0) -> np.ndarray:
+    """Pretrained DeepFilterNet3 denoising, mixed with the input by ``strength`` percent."""
+    dry = np.asarray(samples, dtype=np.float64)
+    if strength <= 0:
+        return dry.copy()  # the model is not loaded at all
+    wet = _audio_ai("AI Denoise").denoise_samples(dry, rate)
+    warnings.warn("Denoising completed with pretrained DeepFilterNet3", EffectNotice)
+    return _blend(dry, wet, strength)
+
+
+def _dereverb_model() -> Any:
+    """The shared SGMSE+ model, loaded on first use (imports Torch only here)."""
+    from audamix.ai import model_cache
+
+    def load() -> Any:
+        try:
+            from audamix.ai.dereverb import SgmseDereverb, checkpoint_path
+        except ImportError as exc:
+            raise RuntimeError(f"AI Dereverb needs the optional AI packages: {AI_INSTALL_HINT}") from exc
+        return SgmseDereverb(checkpoint_path())
+
+    return model_cache.get("sgmse_dereverb", load)
+
+
+def ai_dereverb(samples: np.ndarray, rate: int, strength: float = 100.0, steps: float = 5.0) -> np.ndarray:
+    """Pretrained SGMSE+ dereverberation. ``steps`` is the number of sampler steps (quality vs. time)."""
+    dry = np.asarray(samples, dtype=np.float64)
+    if strength <= 0:
+        return dry.copy()  # the model is not loaded at all
+    model = _dereverb_model()
+    wet = model.enhance(dry, rate, int(steps))
+    where = "GPU" if model.device == "cuda" else "CPU"
+    warnings.warn(f"Dereverb completed with pretrained SGMSE+ on the {where}; result is an estimate",
+                  EffectNotice)
+    if model.device != "cuda":
+        warnings.warn("Running on the CPU is very slow; a CUDA GPU is several times faster", EffectNotice)
+    return _blend(dry, wet, strength)
+
+
+VAD_RATE = 16000  # Silero VAD works at 16 kHz
+VAD_FRAME = 512   # ... on 512-sample frames (32 ms)
+
+
+def _gate_envelope(probability: np.ndarray, frames: int, rate: int, threshold: float, hold_ms: float,
+                   release_ms: float, floor_db: float) -> np.ndarray:
+    """Gain per sample from per-frame speech probabilities (no model needed).
+
+    Frames at or above ``threshold`` are open. Each open region is extended by ``hold_ms`` on both
+    sides, so short pauses between words are kept. The gain jumps to 1 within about 5 ms when the gate
+    opens and falls back to the floor over ``release_ms`` when it closes.
+    """
+    if frames <= 0:
+        return np.zeros(0)
+    open_frames = np.asarray(probability, dtype=np.float64) >= threshold
+    if open_frames.size == 0:
+        return np.full(frames, _db(floor_db))
+    hold = math.ceil(hold_ms * VAD_RATE / (1000.0 * VAD_FRAME))
+    if hold:
+        open_frames = maximum_filter1d(open_frames.astype(np.float64), size=2 * hold + 1) > 0
+    target_frames = np.where(open_frames, 1.0, _db(floor_db))
+    # Sample-and-hold from the 32 ms frame grid to the audio sample rate.
+    index = np.floor(np.arange(frames) * VAD_RATE / (rate * VAD_FRAME)).astype(np.int64)
+    stepped = target_frames[np.minimum(index, target_frames.size - 1)]
+    fast = _smooth(stepped, rate, 5.0)           # attack: follows opening quickly
+    slow = _smooth(stepped, rate, release_ms)    # release: lags behind when closing
+    return np.maximum(fast, slow)
+
+
+def vad_gate(samples: np.ndarray, rate: int, threshold: float = 0.5, hold_ms: float = 200.0,
+             release_ms: float = 150.0, floor_db: float = -60.0) -> np.ndarray:
+    """Mute everything the Silero VAD does not hear as speech. The gate is linked across channels."""
+    data, restore = _as2d(samples)
+    if data.shape[0] == 0:
+        return restore(data.copy())
+    try:
+        from audamix.ai.vad import speech_probability
+    except ImportError as exc:
+        raise RuntimeError(f"Speech Gate needs the optional AI packages: {AI_INSTALL_HINT}") from exc
+    mono = data.mean(axis=1)  # the mean, not max-abs: the VAD needs audio, not an envelope
+    if rate != VAD_RATE:
+        divisor = math.gcd(int(rate), VAD_RATE)
+        mono = signal.resample_poly(mono, VAD_RATE // divisor, rate // divisor)
+    probability = speech_probability(mono)
+    gain = _gate_envelope(probability, data.shape[0], rate, threshold, hold_ms, release_ms, floor_db)
+    return restore(data * gain[:, None])
+
+
+def ai_bandwidth(samples: np.ndarray, rate: int, strength: float = 100.0, steps: float = 50.0) -> np.ndarray:
+    """Rebuild the missing high frequencies of a band-limited recording (AudioSR, an estimate).
+
+    Only the content above the detected cutoff is replaced; the rest is the original audio.
+    """
+    dry = np.asarray(samples, dtype=np.float64)
+    if strength <= 0:
+        return dry.copy()
+    cutoff = detect_cutoff(dry, rate)
+    if cutoff is None:
+        warnings.warn("No band limit detected; nothing changed.", EffectNotice)
+        return dry.copy()  # the model is not loaded at all
+    wet = _audio_ai("AI Bandwidth").extend_bandwidth_samples(dry, rate, int(steps))
+    merged = replace_above(dry, wet, rate, cutoff)
+    warnings.warn("Bandwidth extension completed with pretrained AudioSR; result is an estimate", EffectNotice)
+    return _blend(dry, merged, strength)
+
+
+
+
+ISOLATION_LABELS = ("Vocals", "Drums", "Bass", "Other")  # choice index order, spec §3.4
+
+
+def ai_isolate(samples: np.ndarray, rate: int, source: float = 0.0) -> np.ndarray:
+    """Keep one stem (HTDemucs); the other stems are discarded. The result is an estimate."""
+    dry = np.asarray(samples, dtype=np.float64)
+    label = ISOLATION_LABELS[int(source)]
+    wet = _audio_ai("AI Isolate").isolate_samples(dry, rate, int(source))
+    warnings.warn(f"Isolation ({label}) completed with pretrained HTDemucs; result is an estimate",
+                  EffectNotice)
+    return np.asarray(wet, dtype=np.float64)
+
+
 SPECS: dict[str, EffectSpec] = {
     "normalize": EffectSpec("Normalize", "Volume and Compression", (
         Param("target_db", "Peak level", -1.0, -60.0, 0.0, 1, " dBFS", step=0.5),
@@ -321,6 +484,29 @@ SPECS: dict[str, EffectSpec] = {
     ), distortion),
     "invert": EffectSpec("Invert", "Special", (), invert),
     "reverse": EffectSpec("Reverse", "Special", (), reverse),
+    "ai_dereverb": EffectSpec("AI Dereverb", AI_GROUP, (
+        Param("strength", "Strength", 100.0, 0.0, 100.0, 0, " %", step=5.0),
+        Param("steps", "Quality steps", 5.0, 3.0, 30.0, 0, kind="int", step=1.0),
+    ), ai_dereverb, note=("Designed for speech; the result is an estimate. More steps are slower "
+                          "and may sound cleaner.")),
+    "ai_isolate": EffectSpec("AI Source Isolation", AI_GROUP, (
+        Param("source", "Keep", 0.0, 0.0, 3.0, 0, kind="choice", labels=ISOLATION_LABELS),
+    ), ai_isolate, note=("Keeps one stem and removes the rest; overlapping sources leave artifacts, "
+                         "so the result is an estimate.")),
+    "ai_bandwidth": EffectSpec("AI Bandwidth Extension", AI_GROUP, (
+        Param("strength", "Strength", 100.0, 0.0, 100.0, 0, " %", step=5.0),
+        Param("steps", "Quality steps", 50.0, 10.0, 200.0, 0, kind="int", step=10.0),
+    ), ai_bandwidth, note=("Generates plausible high frequencies; it does not recover the original "
+                           "recording. Does nothing if no band limit is found.")),
+    "vad_gate": EffectSpec("Speech Gate (VAD)", AI_GROUP, (
+        Param("threshold", "Speech probability", 0.5, 0.05, 0.95, 2, step=0.05),
+        Param("hold_ms", "Hold", 200.0, 0.0, 2000.0, 0, " ms", step=10.0),
+        Param("release_ms", "Release", 150.0, 0.0, 1000.0, 0, " ms", step=10.0),
+        Param("floor_db", "Floor", -60.0, -90.0, 0.0, 0, " dB", step=1.0),
+    ), vad_gate, note="Mutes what the speech model does not hear as speech. Runs on the CPU."),
+    "ai_denoise": EffectSpec("AI Denoise", AI_GROUP, (
+        Param("strength", "Strength", 100.0, 0.0, 100.0, 0, " %", step=5.0),
+    ), ai_denoise, note="Runs a pretrained model on this computer; the first run loads it."),
 }
 
 
@@ -332,7 +518,10 @@ def apply_effect(name: str, samples: np.ndarray, rate: int, parameters: dict[str
         value = float(parameters.get(param.key, param.default))
         if not np.isfinite(value) or not param.minimum <= value <= param.maximum:
             raise ValueError(f"{param.label} must be between {param.minimum:g} and {param.maximum:g}")
-        if param.kind == "int" and value != round(value):
+        if param.kind == "choice":
+            if value != round(value) or not 0 <= value < len(param.labels):
+                raise ValueError(f"{param.label} must be one of: {', '.join(param.labels)}")
+        elif param.kind == "int" and value != round(value):
             raise ValueError(f"{param.label} must be a whole number")
         values[param.key] = value
     result = spec.func(np.asarray(samples, dtype=np.float64), int(rate), **values)

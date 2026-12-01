@@ -70,3 +70,17 @@ Klik umiestni kurzor a zruší výber, ťahanie vyberá v oboch smeroch, okraje 
 `tests/test_audio_workflow.py` overuje jadro a CLI. `tests/test_frontend.py` testuje GUI, zoom, QSettings, reálny gain, undo a export. `tests/manual_frontend_smoke.py` spúšťa offscreen GUI s platným WAV. Aktuálne príkazy a výsledky sú v `VERIFICATION.md`.
 
 Skutočné prehrávanie cez systémové zariadenie a AI modely nie sú v headless prostredí overené. GUI stále spracúva iba jednu stopu.
+
+## AI efekty (podmenu AI Restoration)
+
+- `audamix/dsp/effects.py`: skupina `AI_GROUP`, výnimka `EffectNotice` (hlásenia do stavového riadku), `is_ai_effect()`. Registrované AI efekty: `ai_denoise`, `ai_dereverb`, `vad_gate`; `ai_declip` má vlastnú cestu v `real_backend.apply_effect` a do podmenu ho pridáva `window.py`. Importy Torche sú len vo vnútri funkcií, takže modul funguje bez Torche.
+- `audamix/ai/model_cache.py`: jedna načítaná inštancia na názov modelu (`get`, `put`, `clear`), chránená zámkom, lebo efekty bežia vo vlákne. Neúspešné načítanie sa neukladá.
+- `audamix/ai/audio_ai.py`: `shared()` vracia jednu zdieľanú inštanciu `AudioAI` (DeepFilterNet, VoiceFixer). `denoise_samples()` vracia výstup modelu bez orezania.
+- `audamix/ai/dereverb.py`: SGMSE+ (`SgmseDereverb`), checkpoint z `AUDAMIX_DEREVERB_CKPT`, zariadenie GPU ak je dostupné, dlhé vstupy po segmentoch.
+- `audamix/ai/chunking.py`: `chunked()` spracúva signál po prekrývajúcich sa segmentoch s lineárnym prelínaním (bez Torche).
+- `audamix/ai/vad.py`: pravdepodobnosť reči na 512-vzorkových rámcoch pri 16 kHz (Silero VAD).
+- `real_backend.apply_effect`: AI efekty dostanú kontext pred aj za výberom (0,5 s), výstup sa orežie na výber, na hrany sa aplikuje 10 ms prelínanie a výstup sa spracuje podľa režimu orezania (limit / zníženie / zrušiť).
+
+Pozri `docs/AI_EFFECTS_SPEC.md` (správanie) a `docs/AI_EFFECTS_PHASES.md` (postup a stav fáz).
+
+- **Fáza 2:** `ai_isolate` (AI Source Isolation) používa HTDemucs cez `AudioAI.isolate_samples()` a model z cache `htdemucs`; stopa sa vyberá podľa názvu v modeli. Parameter `Param(kind="choice", labels=...)` je v registri a v `EffectDialog` ako rozbaľovací zoznam.

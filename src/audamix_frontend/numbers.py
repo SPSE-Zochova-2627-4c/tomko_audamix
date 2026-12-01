@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QLocale
+from PySide6.QtGui import QValidator
 from PySide6.QtWidgets import QDoubleSpinBox, QWidget
 
 
@@ -21,7 +22,7 @@ class DecimalSpinBox(QDoubleSpinBox):
         )
         self.setLocale(locale)
 
-    def validate(self, text: str, pos: int):  # noqa: ANN201 - Qt returns (state, text, pos)
+    def validate(self, text: str, pos: int) -> tuple[QValidator.State, str, int]:
         return super().validate(text.replace(",", "."), pos)
 
     def valueFromText(self, text: str) -> float:  # noqa: N802 - Qt naming

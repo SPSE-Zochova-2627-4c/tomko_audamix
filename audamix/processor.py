@@ -20,10 +20,10 @@ from audamix.dsp.signal_processor import SignalProcessor
 
 
 def _create_audio_ai():
-    """Load optional AI dependencies only when an AI operation is requested."""
-    from audamix.ai.audio_ai import AudioAI
+    """Return the shared AI instance; the optional dependencies load on first use."""
+    from audamix.ai.audio_ai import shared
 
-    return AudioAI()
+    return shared()
 
 
 class ProcessingStep(Enum):
@@ -293,16 +293,14 @@ class AudioProcessor:
     
     def denoise_ai(
         self,
-        threshold: float = 0.01,
-        strength: float = 0.5
+        strength: float = 100.0
     ) -> ProcessingResult:
         """
         Apply AI-based noise reduction.
-        
+
         Args:
-            threshold: Noise threshold
-            strength: Reduction strength
-            
+            strength: Percentage of the model output mixed in (0 = unchanged, 100 = full model)
+
         Returns:
             ProcessingResult with AI-denoised audio
         """
@@ -315,11 +313,7 @@ class AudioProcessor:
         
         try:
             ai = _create_audio_ai()
-            result_audio, message = ai.denoise(
-                self._current_audio,
-                threshold=threshold,
-                strength=strength
-            )
+            result_audio, message = ai.denoise(self._current_audio, strength=strength)
             
             self._undo_stack.append(self._current_audio)
             self._current_audio = result_audio

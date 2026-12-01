@@ -32,7 +32,7 @@ EDGE_BLEND_SKIP = frozenset({"reverse", "invert"})
 
 
 def _default(name: str, key: str) -> float:
-    return next(param.default for param in effects.SPECS[name].params if param.key == key)
+    return float(next(param.default for param in effects.SPECS[name].params if param.key == key))
 
 
 def _remap_after_delete(labels: tuple[Label, ...], start: float, end: float) -> tuple[Label, ...]:
@@ -178,9 +178,13 @@ class AudioProject:
         delay = float(parameters.get("delay", _default("echo", "delay")))
         if name == "echo" and round(delay * rate) >= end - start:
             return False, "Delay is longer than the selection; nothing to echo."
-        pad = round(CONTEXT_SECONDS * rate) if region is not None and name in CONTEXT_EFFECTS else 0
-        first = max(0, start - pad)
-        source = self._with_samples(audio.samples[first:end])
+        # AI models look ahead, so they get context on both sides; filters only need the part before.
+        both_sides = region is not None and (effects.is_ai_effect(name) or name == "ai_declip")
+        context = round(CONTEXT_SECONDS * rate)
+        before = context if region is not None and (name in CONTEXT_EFFECTS or both_sides) else 0
+        after = context if both_sides else 0
+        first, last = max(0, start - before), min(frames, end + after)
+        source = self._with_samples(audio.samples[first:last])
         notice = ""
         try:
             with warnings.catch_warnings(record=True) as notices:
@@ -210,22 +214,19 @@ class AudioProject:
                     assert source.samples is not None
                     output = processor.from_samples(
                         effects.apply_effect(name, source.samples, rate, parameters))
-                elif name in {"ai_denoise", "ai_declip"}:
-                    from audamix.ai.audio_ai import AudioAI
+                elif name == "ai_declip":
+                    from audamix.ai.audio_ai import shared
 
-                    ai = AudioAI()
-                    if name == "ai_denoise":
-                        output, message = ai.denoise(source)
-                    else:
-                        output, message = ai.declip(source)
-                    if name == "ai_declip" and not output.metadata.get("declipped", False):
+                    output, message = shared().declip(source)
+                    if not output.metadata.get("declipped", False):
                         return False, message
                 else:
                     return False, f"Unknown effect: {name}"
                 assert output.samples is not None
                 wet = output.samples
                 if region is not None:
-                    wet = wet[start - first:]  # drop the context that was only needed for settling
+                    # Keep only the selection: drop the context before it and after it.
+                    wet = wet[start - first : start - first + (end - start)]
                     if wet.shape[0] != end - start:
                         return False, f"{name} changed the length of the selection; nothing was applied."
                     if name not in EDGE_BLEND_SKIP:

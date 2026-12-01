@@ -25,7 +25,9 @@ def run(name: str, x: np.ndarray, **parameters: float) -> np.ndarray:
 def test_every_effect_keeps_shape_and_is_finite_on_mono_and_stereo() -> None:
     mono = tone(440, 0.5)
     stereo = np.stack((mono, 0.5 * mono[::-1]), axis=1)
-    for name in effects.SPECS:
+    for name, spec in effects.SPECS.items():
+        if spec.group == effects.AI_GROUP:
+            continue  # AI effects need the optional packages; tested in test_ai_effects.py
         for data in (mono, stereo):
             out = run(name, data)
             assert out.shape == data.shape, name

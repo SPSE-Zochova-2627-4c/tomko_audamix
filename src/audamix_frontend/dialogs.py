@@ -93,7 +93,7 @@ class EffectDialog(QDialog):
         self._spec = spec
         self._sample_rate = sample_rate
         self._check = check
-        self._widgets: dict[str, DecimalSpinBox | QCheckBox] = {}
+        self._widgets: dict[str, DecimalSpinBox | QCheckBox | QComboBox] = {}
         self._message = QLabel(self)
         self._clip = QComboBox(self)
         for label, mode in CLIP_CHOICES:
@@ -107,10 +107,15 @@ class EffectDialog(QDialog):
         form = QFormLayout(self)
         for param in spec.params:
             current = (values or {}).get(param.key, param.default)
-            widget: DecimalSpinBox | QCheckBox
+            widget: DecimalSpinBox | QCheckBox | QComboBox
             if param.kind == "bool":
                 widget = QCheckBox(self)
                 widget.setChecked(bool(current))
+            elif param.kind == "choice":
+                widget = QComboBox(self)
+                widget.addItems(list(param.labels))
+                widget.setCurrentIndex(self._choice_index(param, current))
+                widget.currentIndexChanged.connect(self._refresh)
             else:
                 widget = DecimalSpinBox(self)
                 decimals = 0 if param.kind == "int" else param.decimals
@@ -132,17 +137,19 @@ class EffectDialog(QDialog):
 
     def _maximum(self, param: Param) -> float:
         if param.max_nyquist and self._sample_rate:
-            return min(param.maximum, self._sample_rate / 2 - 1)
-        return param.maximum
+            return float(min(param.maximum, self._sample_rate / 2 - 1))
+        return float(param.maximum)
 
     def _clamp(self, param: Param, value: float) -> float:
-        return min(max(float(value), param.minimum), self._maximum(param))
+        return float(min(max(float(value), float(param.minimum)), self._maximum(param)))
 
     def _restore(self) -> None:
         for param in self._spec.params:
             widget = self._widgets[param.key]
             if isinstance(widget, QCheckBox):
                 widget.setChecked(bool(param.default))
+            elif isinstance(widget, QComboBox):
+                widget.setCurrentIndex(self._choice_index(param, param.default))
             else:
                 widget.setValue(self._clamp(param, param.default))
 
@@ -152,8 +159,19 @@ class EffectDialog(QDialog):
         self._ok.setEnabled(not error)
 
     def parameters(self) -> dict[str, float]:
-        return {key: float(widget.isChecked()) if isinstance(widget, QCheckBox) else widget.value()
-                for key, widget in self._widgets.items()}
+        return {key: self._value_of(widget) for key, widget in self._widgets.items()}
+
+    @staticmethod
+    def _value_of(widget: DecimalSpinBox | QCheckBox | QComboBox) -> float:
+        if isinstance(widget, QCheckBox):
+            return float(widget.isChecked())
+        if isinstance(widget, QComboBox):
+            return float(widget.currentIndex())
+        return widget.value()
+
+    @staticmethod
+    def _choice_index(param: Param, value: float) -> int:
+        return int(min(max(round(float(value)), 0), len(param.labels) - 1))
 
     def clip_mode(self) -> str:
         """What to do if the result would go above full scale: ``limit``, ``scale`` or ``cancel``."""

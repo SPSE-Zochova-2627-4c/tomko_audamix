@@ -174,7 +174,7 @@ class WaveformView(QWidget):
         self.tool = "selection"
         self._anchor: float | None = None  # fixed end of the selection being dragged
         self._spectrogram: list[QImage] | None = None  # one image per channel
-        self._spectrogram_data: NDArray[np.uint8] | None = None
+        self._spectrogram_data: tuple[NDArray[np.uint8], ...] | None = None
         self._cache = QPixmap()
         self._selection_color = color(self.theme, "selection")
         self._selection_color.setAlpha(95)

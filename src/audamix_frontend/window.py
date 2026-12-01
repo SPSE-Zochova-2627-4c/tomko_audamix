@@ -29,8 +29,8 @@ from PySide6.QtWidgets import (
 )
 
 from audamix.data.audio_data import SUPPORTED_AUDIO_EXTENSIONS
+from audamix.dsp.effects import AI_GROUP, EffectSpec
 from audamix.dsp.effects import SPECS as EFFECT_SPECS
-from audamix.dsp.effects import EffectSpec
 
 from .dialogs import (
     TOOL_CHECKS,
@@ -53,7 +53,7 @@ EXPORT_FILTERS = {
 # Actions that need a non-empty selection / that change the audio structure.
 SELECTION_EDITS = ("cut", "copy", "delete", "trim", "silence", "fade_in", "fade_out")
 EFFECT_NAMES = ("gain", "lowpass", "highpass", "bandpass", "classical_denoise", "noise_profile",
-                "noise_reduce", "ai_denoise", "ai_declip", *EFFECT_SPECS)
+                "noise_reduce", "ai_declip", *EFFECT_SPECS)
 GENERATORS = ("tone", "silence", "noise")
 
 
@@ -201,7 +201,7 @@ class MainWindow(QMainWindow):
                             ("highpass", "High-Pass Filter…"), ("bandpass", "Band-Pass Filter…"),
                             ("classical_denoise", "Median filter (clicks and crackle)"),
                             ("noise_reduce", "Reduce Noise…"),
-                            ("ai_denoise", "AI Denoise"), ("ai_declip", "AI Declip")):
+                            ("ai_declip", "AI Declip")):
             self._action(name, label).triggered.connect(self._effect)
         self._action("noise_profile", "Get Noise Profile").triggered.connect(self._noise_profile)
         for name, spec in EFFECT_SPECS.items():
@@ -218,8 +218,7 @@ class MainWindow(QMainWindow):
             ("View", ("zoom_in", "zoom_out", "fit_selection", "fit_project", "spectrogram", "light_theme")),
             ("Transport", ("play", "pause", "stop", "skip_start", "skip_end", "loop_play", "loop")),
             ("Tracks", ("mute", "solo", "collapse", "close_track")),
-            ("Effects", ("gain", "lowpass", "highpass", "bandpass", "classical_denoise",
-                         "ai_denoise", "ai_declip")),
+            ("Effects", ("gain", "lowpass", "highpass", "bandpass", "classical_denoise")),
             ("Generate", tuple(f"generate_{kind}" for kind in GENERATORS)),
             ("Analyze", ("statistics",)),
             ("Help", ("about",)),
@@ -240,6 +239,9 @@ class MainWindow(QMainWindow):
                 for name, spec in EFFECT_SPECS.items():
                     group = groups.get(spec.group) or groups.setdefault(spec.group, menu.addMenu(spec.group))
                     group.addAction(self.commands[name])
+                # AI Declip is not a registry effect (own backend path), but it belongs in the AI group.
+                if AI_GROUP in groups:
+                    groups[AI_GROUP].addAction(self.commands["ai_declip"])
             if title == "Transport":
                 self.device_menu = menu.addMenu("Output Device")
                 self.device_menu.aboutToShow.connect(self._populate_devices)

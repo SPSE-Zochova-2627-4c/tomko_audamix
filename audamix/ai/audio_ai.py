@@ -116,7 +116,12 @@ class AudioAI:
         result = result[..., :original_length]
         if result.shape[-1] < original_length:
             result = np.pad(result, ((0, 0), (0, original_length - result.shape[-1])))
-        return self._restore_shape(np.clip(result, -1.0, 1.0), mono)
+        # Not clipped here: the frontend's clip mode decides what happens above full scale.
+        return self._restore_shape(result, mono)
+
+    def denoise_samples(self, samples: np.ndarray, sample_rate: int) -> np.ndarray:
+        """DeepFilterNet3 output with the same shape as ``samples``, as float64, not clipped."""
+        return np.asarray(self._denoise_deepfilter(samples, sample_rate), dtype=np.float64)
 
     def _load_voicefixer(self) -> Any:
         if self._voicefixer is not None:
@@ -133,23 +138,27 @@ class AudioAI:
                 "VoiceFixer is unavailable or its weights are not installed; declipping was not performed."
             ) from exc
 
-    def denoise(
-        self, audio: AudioData, threshold: float = 0.01, strength: float = 0.5
-    ) -> Tuple[AudioData, str]:
+    def denoise(self, audio: AudioData, strength: float = 100.0) -> Tuple[AudioData, str]:
         """Denoise with pretrained DeepFilterNet3.
 
-        ``threshold`` and ``strength`` remain for API compatibility; the
-        pretrained model controls its own suppression mask.
+        ``strength`` is a percentage: 0 returns the input unchanged without running the model,
+        100 returns the model output, values in between mix the two (dry/wet).
         """
-        del threshold, strength
         if audio.samples is None:
             raise ValueError("No audio data to denoise")
         sample_rate = int(audio.metadata.get("sample_rate", 44100))
-        processed = self._denoise_deepfilter(audio.samples, sample_rate)
+        dry = np.asarray(audio.samples, dtype=np.float64)
+        share = min(max(float(strength), 0.0), 100.0) / 100.0
+        if share <= 0.0:
+            processed = dry.copy()
+        else:
+            wet = self.denoise_samples(dry, sample_rate)
+            processed = (1.0 - share) * dry + share * wet
         result = AudioData()
         result.samples = processed
         result.metadata = audio.metadata.copy()
-        result.metadata.update({"denoised": True, "ai_model": "DeepFilterNet3"})
+        result.metadata.update({"denoised": True, "ai_model": "DeepFilterNet3",
+                                "denoise_strength": float(strength)})
         result.original_samples = np.asarray(audio.samples).copy()
         return result, "Denoising completed with pretrained DeepFilterNet3"
 
@@ -184,6 +193,109 @@ class AudioAI:
         result.original_samples = np.asarray(audio.samples).copy()
         return result, "Declipping completed with pretrained VoiceFixer; result is an estimate"
 
+    # Stem labels in the order the Audamix choice parameter uses (spec §3.4).
+    ISOLATION_STEMS = ("Vocals", "Drums", "Bass", "Other")
+
+    def _load_htdemucs(self) -> Any:
+        from audamix.ai import model_cache
+
+        def load() -> Any:
+            try:
+                from demucs.pretrained import get_model
+            except ImportError as exc:
+                raise RuntimeError(
+                    "Source isolation needs the optional demucs package: pip install demucs"
+                ) from exc
+            model = get_model("htdemucs")  # downloads the weights on first use
+            model.eval()
+            return model
+
+        return model_cache.get("htdemucs", load)
+
+    def isolate_samples(self, samples: np.ndarray, sample_rate: int, source: int) -> np.ndarray:
+        """Return one separated stem (``source`` indexes :attr:`ISOLATION_STEMS`), same shape as input.
+
+        The stem is looked up by name in the model's own list, never by position.
+        """
+        if not 0 <= source < len(self.ISOLATION_STEMS):
+            raise ValueError("Isolation source must be 0 (Vocals), 1 (Drums), 2 (Bass) or 3 (Other)")
+        from demucs.apply import apply_model
+
+        model = self._load_htdemucs()
+        wanted = self.ISOLATION_STEMS[source].lower()
+        if wanted not in model.sources:
+            raise RuntimeError(f"The separation model has no '{wanted}' stem")
+        channels, mono = self._channels_first(samples)  # (channels, frames)
+        stereo = np.repeat(channels, 2, axis=0) if channels.shape[0] == 1 else channels
+        model_input = self._resample(stereo, sample_rate, model.samplerate)
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")  # separation is much faster on GPU
+        model.to(device)
+        mix = torch.from_numpy(np.ascontiguousarray(model_input, dtype=np.float32))[None].to(device)
+        with torch.inference_mode():
+            stems = apply_model(model, mix, device=device, progress=False)[0]  # (sources, 2, frames)
+        stem = stems[model.sources.index(wanted)].cpu().numpy().astype(np.float32)
+        stem = self._resample(stem, model.samplerate, sample_rate)
+        length = channels.shape[-1]
+        stem = stem[..., :length] if stem.shape[-1] >= length else np.pad(stem, ((0, 0), (0, length - stem.shape[-1])))
+        if mono:
+            stem = stem.mean(axis=0, keepdims=True)
+        return self._restore_shape(stem, mono)
+
+    # AudioSR works on about 5 s pieces and outputs 48 kHz audio.
+    AUDIOSR_CHUNK_SECONDS = 5.12
+    AUDIOSR_OVERLAP_SECONDS = 0.5
+    AUDIOSR_RATE = 48000
+
+    def _load_audiosr(self) -> Any:
+        from audamix.ai import model_cache
+
+        def load() -> Any:
+            try:
+                from audiosr import build_model
+            except ImportError as exc:
+                raise RuntimeError(
+                    "AI Bandwidth needs the optional audiosr package (see OMISSIONS.md)"
+                ) from exc
+            return build_model(model_name="basic", device="auto")  # downloads the weights on first use
+
+        return model_cache.get("audiosr", load)
+
+    def extend_bandwidth_samples(self, samples: np.ndarray, sample_rate: int, steps: int = 50) -> np.ndarray:
+        """AudioSR bandwidth extension, one channel at a time, same shape as ``samples``.
+
+        Long inputs are split into overlapping pieces and cross-faded, because the model is trained on
+        short clips.
+        """
+        import os
+        import tempfile
+
+        import soundfile as sf
+        from audiosr import super_resolution
+
+        from audamix.ai.chunking import chunked
+
+        model = self._load_audiosr()
+        channels, mono = self._channels_first(samples)
+        chunk = round(self.AUDIOSR_CHUNK_SECONDS * sample_rate)
+        overlap = round(self.AUDIOSR_OVERLAP_SECONDS * sample_rate)
+
+        def process(part: np.ndarray) -> np.ndarray:
+            with tempfile.TemporaryDirectory() as folder:
+                path = os.path.join(folder, "part.wav")
+                sf.write(path, part.astype(np.float32), sample_rate)
+                out = super_resolution(model, path, seed=42, ddim_steps=int(steps), guidance_scale=3.5)
+            wide = out.detach().cpu().numpy() if torch.is_tensor(out) else np.asarray(out)
+            wide = np.asarray(wide, dtype=np.float32).reshape(1, -1)
+            back = self._resample(wide, self.AUDIOSR_RATE, sample_rate)[0]
+            if back.shape[0] >= part.shape[0]:
+                return back[: part.shape[0]].astype(np.float64)
+            return np.pad(back, (0, part.shape[0] - back.shape[0])).astype(np.float64)
+
+        result = np.stack(
+            [chunked(channel.astype(np.float64), chunk, overlap, process) for channel in channels], axis=0
+        )
+        return self._restore_shape(result.astype(np.float32), mono)
+
     def is_model_available(self, model_type: str) -> bool:
         if model_type == "denoise":
             return self._df_model is not None
@@ -196,12 +308,22 @@ class AudioAI:
         self._df_state = None
         self._df_enhance = None
         self._voicefixer = None
+        from . import model_cache
+
+        model_cache.clear()
         if self.device.type == "cuda":
             torch.cuda.empty_cache()
 
 
-def denoise(audio: AudioData, threshold: float = 0.01) -> Tuple[AudioData, str]:
-    return AudioAI().denoise(audio, threshold)
+def shared() -> AudioAI:
+    """The one AudioAI instance used by the whole session (see model_cache)."""
+    from . import model_cache
+
+    return model_cache.get("audio_ai", AudioAI)
+
+
+def denoise(audio: AudioData, strength: float = 100.0) -> Tuple[AudioData, str]:
+    return shared().denoise(audio, strength)
 
 
 def declip(audio: AudioData, confidence: float = 0.7) -> Tuple[AudioData, str]:

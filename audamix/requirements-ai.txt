@@ -1,8 +1,20 @@
-# Optional local AI denoising. Install the base requirements too.
+# Optional local AI effects (AI Restoration submenu). Install the base requirements too.
+#
+# Installed in .venv-ai on 2026-12-01 with Python 3.14: torch 2.15.0, torchaudio 2.11.1.
+# The torch and torchaudio lines are NOT pinned yet; see OMISSIONS.md (torchaudio 2.11 needs
+# the compatibility shim in audamix/ai/audio_ai.py for DeepFilterNet 0.5.6).
 -r requirements.txt
 torch>=2.0.0
 torchaudio>=2.0.0
-deepfilternet==0.5.6
+deepfilternet==0.5.6   # AI Denoise
+silero-vad==6.3        # Speech Gate (VAD)
+demucs==4.1.0         # AI Source Isolation (HTDemucs)
+gdown                  # downloads the SGMSE+ checkpoint (manual step, see README)
+# AudioSR (AI Bandwidth) is installed with --no-deps plus the extra packages listed in OMISSIONS.md;
+# its pinned transformers 4.30.2 / numpy<=1.23.5 conflict with the packages above, so it is not pinned here yet.
+
+# SGMSE+ (AI Dereverb) is NOT installed from this file: the PyPI package 0.1.2 is incomplete.
+# Install it from the upstream source instead (see README, "Voliteľné AI efekty").
 
 # VoiceFixer for declipping is a separate optional installation; it is not
 # included here because its older dependency stack and weights need manual setup.
