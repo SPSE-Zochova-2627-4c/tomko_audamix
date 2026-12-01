@@ -219,7 +219,7 @@ class MainWindow(QMainWindow):
             ("Transport", ("play", "pause", "stop", "skip_start", "skip_end", "loop_play", "loop")),
             ("Tracks", ("mute", "solo", "collapse", "close_track")),
             ("Effects", ("gain", "lowpass", "highpass", "bandpass", "classical_denoise",
-                         "noise_profile", "noise_reduce", "ai_denoise", "ai_declip")),
+                         "ai_denoise", "ai_declip")),
             ("Generate", tuple(f"generate_{kind}" for kind in GENERATORS)),
             ("Analyze", ("statistics",)),
             ("Help", ("about",)),
@@ -232,6 +232,9 @@ class MainWindow(QMainWindow):
                 else:
                     menu.addAction(self.commands[name])
             if title == "Effects":
+                noise_menu = menu.addMenu("Noise Reduction")
+                noise_menu.addAction(self.commands["noise_profile"])
+                noise_menu.addAction(self.commands["noise_reduce"])
                 menu.addSeparator()
                 groups: dict[str, QMenu] = {}
                 for name, spec in EFFECT_SPECS.items():

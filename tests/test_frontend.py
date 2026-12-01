@@ -545,6 +545,7 @@ def test_new_effects_are_menu_items_gated_on_a_loaded_track(qtbot: QtBot, tmp_pa
     qtbot.addWidget(window)
     effects_menu = next(a.menu() for a in window.menuBar().actions() if a.text() == "Effects")
     submenus = {a.text(): a.menu() for a in effects_menu.actions() if a.menu() is not None}
+    submenus.pop("Noise Reduction", None)  # a submenu of its own, not an effect group
     assert set(submenus) == {spec.group for spec in effects.SPECS.values()}
     in_menu = {a.objectName() for menu in submenus.values() for a in menu.actions()}
     assert in_menu == set(effects.SPECS)

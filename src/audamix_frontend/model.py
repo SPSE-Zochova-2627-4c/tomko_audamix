@@ -63,7 +63,7 @@ class ProjectModel(Protocol):
 
     def analyze(self, start: float, end: float) -> tuple[bool, dict[str, float] | str]: ...
 
-    def spectrogram(self) -> NDArray[np.uint8] | None: ...
+    def spectrogram(self) -> tuple[NDArray[np.uint8], ...] | None: ...
 
     def level_at(self, seconds: float) -> tuple[float, ...]: ...
 
@@ -170,7 +170,7 @@ class StubProject:
         del start, end
         return False, "Demo backend has no audio to analyze."
 
-    def spectrogram(self) -> NDArray[np.uint8] | None:
+    def spectrogram(self) -> tuple[NDArray[np.uint8], ...] | None:
         return None
 
     def level_at(self, seconds: float) -> tuple[float, ...]:

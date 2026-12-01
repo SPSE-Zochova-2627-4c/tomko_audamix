@@ -333,3 +333,13 @@ def test_opening_another_file_clears_the_profile(tmp_path: Path) -> None:
     project.open_file(str(path))
     ok, message = project.apply_effect("noise_reduce", {"start": 0.0, "end": 3.0})
     assert not ok and "noise profile" in message.lower()
+
+
+def test_noise_actions_share_a_noise_reduction_submenu(qtbot: QtBot, tmp_path: Path) -> None:
+    window = MainWindow(settings=QSettings(str(tmp_path / "m.ini"), QSettings.Format.IniFormat))
+    qtbot.addWidget(window)
+    effects_menu = next(a.menu() for a in window.menuBar().actions() if a.text() == "Effects")
+    submenu = next(a.menu() for a in effects_menu.actions() if a.text() == "Noise Reduction")
+    assert [a.objectName() for a in submenu.actions()] == ["noise_profile", "noise_reduce"]
+    top_level = {a.objectName() for a in effects_menu.actions()}
+    assert "noise_profile" not in top_level and "noise_reduce" not in top_level

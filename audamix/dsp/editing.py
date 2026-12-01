@@ -187,3 +187,12 @@ def spectrogram_image(samples: np.ndarray, sample_rate: int, columns: int = 1500
     decibels = 20 * np.log10(image / (window / 4) + 1e-9)
     scaled = np.clip((decibels + floor_db) / floor_db, 0.0, 1.0)
     return np.ascontiguousarray((scaled[::-1] * 255).astype(np.uint8))
+
+
+def spectrogram_channels(samples: np.ndarray, sample_rate: int, **options: float) -> list[np.ndarray]:
+    """One spectrogram per channel (a single item for mono audio), each shaped like
+    :func:`spectrogram_image`."""
+    data = np.asarray(samples, dtype=np.float64)
+    if data.ndim == 1:
+        return [spectrogram_image(data, sample_rate, **options)]
+    return [spectrogram_image(data[:, channel], sample_rate, **options) for channel in range(data.shape[1])]

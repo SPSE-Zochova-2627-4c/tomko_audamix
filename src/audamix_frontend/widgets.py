@@ -173,7 +173,7 @@ class WaveformView(QWidget):
         self.playhead: float | None = None  # playback position; ``None`` while stopped
         self.tool = "selection"
         self._anchor: float | None = None  # fixed end of the selection being dragged
-        self._spectrogram: QImage | None = None
+        self._spectrogram: list[QImage] | None = None  # one image per channel
         self._spectrogram_data: NDArray[np.uint8] | None = None
         self._cache = QPixmap()
         self._selection_color = color(self.theme, "selection")
@@ -187,21 +187,34 @@ class WaveformView(QWidget):
         self.track = track
         self.rebuild()
 
-    def set_spectrogram(self, data: NDArray[np.uint8] | None) -> None:
-        """Show *data* as a spectrogram, or the waveform when ``None``. Rebuilds on next set_track."""
+    def set_spectrogram(self, data: tuple[NDArray[np.uint8], ...] | None) -> None:
+        """Show one spectrogram per channel, or the waveform when ``None``.
+
+        Rebuilds on next set_track.
+        """
         if data is self._spectrogram_data:
             return
         self._spectrogram_data = data
         if data is None:
             self._spectrogram = None
         else:
-            stride = (data.shape[1] + 3) & ~3  # QImage scanlines are 32-bit aligned
-            padded = np.zeros((data.shape[0], stride), dtype=np.uint8)
-            padded[:, :data.shape[1]] = data
-            image = QImage(padded.data, data.shape[1], data.shape[0], stride,
-                           QImage.Format.Format_Indexed8)
-            image.setColorTable(_HEAT)
-            self._spectrogram = image.copy()  # detach from the NumPy buffer
+            self._spectrogram = [self._heat_image(channel) for channel in data]
+
+    @staticmethod
+    def _heat_image(data: NDArray[np.uint8]) -> QImage:
+        stride = (data.shape[1] + 3) & ~3  # QImage scanlines are 32-bit aligned
+        padded = np.zeros((data.shape[0], stride), dtype=np.uint8)
+        padded[:, :data.shape[1]] = data
+        image = QImage(padded.data, data.shape[1], data.shape[0], stride,
+                       QImage.Format.Format_Indexed8)
+        image.setColorTable(_HEAT)
+        return image.copy()  # detach from the NumPy buffer
+
+    @staticmethod
+    def _lane_name(lane: int, lanes: int) -> str:
+        if lanes == 2:
+            return ("Left", "Right")[lane]
+        return f"Channel {lane + 1}"
 
     def set_theme(self, theme: str) -> None:
         self.theme = theme
@@ -242,15 +255,23 @@ class WaveformView(QWidget):
                 painter.fillRect(visible_end_x, 0, self.width() - visible_end_x,
                                  self.height(), empty_area)
             if self._spectrogram is not None and visible_end_x > ruler_width:
-                columns = self._spectrogram.width()
-                per_second = columns / max(self.track.duration, 1e-9)
-                source_left = self.view.offset * per_second
-                source_width = (visible_end_x - ruler_width) * self.view.seconds_per_pixel * per_second
-                painter.drawImage(
-                    QRectF(ruler_width, 0, visible_end_x - ruler_width, self.height()),
-                    self._spectrogram,
-                    QRectF(source_left, 0, source_width, self._spectrogram.height()),
-                )
+                lane_height = self.height() / len(self._spectrogram)
+                painter.setPen(QPen(color(self.theme, "border")))
+                for lane, image in enumerate(self._spectrogram):
+                    top = lane_height * lane
+                    per_second = image.width() / max(self.track.duration, 1e-9)
+                    source_left = self.view.offset * per_second
+                    source_width = (visible_end_x - ruler_width) * self.view.seconds_per_pixel * per_second
+                    painter.drawImage(
+                        QRectF(ruler_width, top, visible_end_x - ruler_width, lane_height),
+                        image,
+                        QRectF(source_left, 0, source_width, image.height()),
+                    )
+                    if lane:
+                        painter.drawLine(0, round(top), self.width(), round(top))
+                    painter.setPen(QPen(color(self.theme, "center")))
+                    painter.drawText(4, round(top) + 14, self._lane_name(lane, len(self._spectrogram)))
+                    painter.setPen(QPen(color(self.theme, "border")))
                 painter.end()
                 self.update()
                 return

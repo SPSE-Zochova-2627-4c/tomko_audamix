@@ -66,7 +66,7 @@ class AudioProject:
         self._redo: list[_State] = []
         self._labels: tuple[Label, ...] = ()
         self._clipboard: tuple[NDArray[np.float64], int] | None = None
-        self._spectrogram: tuple[int, NDArray[np.uint8]] | None = None
+        self._spectrogram: tuple[int, tuple[NDArray[np.uint8], ...]] | None = None
         self._revision = 0
         self._snapshot: TrackSnapshot | None = None
         self._controls = (False, False, 1.0, 0.0)
@@ -411,12 +411,14 @@ class AudioProject:
         except ValueError as exc:
             return False, str(exc)
 
-    def spectrogram(self) -> NDArray[np.uint8] | None:
+    def spectrogram(self) -> tuple[NDArray[np.uint8], ...] | None:
+        """One spectrogram image per channel, top to bottom in channel order."""
         if self._audio is None or self._audio.samples is None:
             return None
         if self._spectrogram is None or self._spectrogram[0] != self._revision:
-            image = editing.spectrogram_image(self._audio.samples, int(self._audio.metadata["sample_rate"]))
-            self._spectrogram = (self._revision, image)
+            images = editing.spectrogram_channels(self._audio.samples,
+                                                  int(self._audio.metadata["sample_rate"]))
+            self._spectrogram = (self._revision, tuple(images))
         return self._spectrogram[1]
 
     def level_at(self, seconds: float) -> tuple[float, ...]:
