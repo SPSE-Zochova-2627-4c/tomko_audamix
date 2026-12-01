@@ -75,6 +75,29 @@ def smooth_join(samples: np.ndarray, index: int, sample_rate: int, milliseconds:
     return result
 
 
+def blend_edges(dry: np.ndarray, wet: np.ndarray, sample_rate: int, milliseconds: float = 10.0,
+                fade_in: bool = True, fade_out: bool = True) -> np.ndarray:
+    """Cross-fade a processed selection back to the unprocessed audio at its edges.
+
+    Inside the first and last ``milliseconds`` of the selection the output moves from ``dry`` to
+    ``wet`` (and back), so an effect that starts or stops abruptly does not click. Set
+    ``fade_in`` / ``fade_out`` to False on an edge that is the start or end of the whole file.
+    """
+    if dry.shape != wet.shape:
+        raise ValueError("Dry and wet audio must have the same shape")
+    count = min(round(sample_rate * milliseconds / 1000), len(wet) // 2)
+    result = np.array(wet, dtype=np.float64, copy=True)
+    if count < 1:
+        return result
+    shape = (count,) + (1,) * (wet.ndim - 1)
+    ramp = np.linspace(0.0, 1.0, count).reshape(shape)
+    if fade_in:
+        result[:count] = dry[:count] + (wet[:count] - dry[:count]) * ramp
+    if fade_out:
+        result[-count:] = wet[-count:] + (dry[-count:] - wet[-count:]) * ramp
+    return result
+
+
 def match_clip(clip: np.ndarray, clip_rate: int, rate: int, channels: int) -> np.ndarray:
     """Convert a clip to the target sample rate and channel count."""
     result = np.asarray(clip, dtype=np.float64)

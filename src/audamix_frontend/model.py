@@ -40,7 +40,10 @@ class ProjectModel(Protocol):
 
     def open_file(self, path: str) -> tuple[bool, str]: ...
 
-    def apply_effect(self, name: str, parameters: dict[str, float]) -> tuple[bool, str]: ...
+    def apply_effect(self, name: str, parameters: dict[str, float],
+                     clip_mode: str = "limit") -> tuple[bool, str]: ...
+
+    def capture_noise_profile(self, parameters: dict[str, float]) -> tuple[bool, str]: ...
 
     def undo(self) -> bool: ...
 
@@ -118,7 +121,13 @@ class StubProject:
         self._history.clear()
         return True, "Demo waveform loaded; file audio was not decoded."
 
-    def apply_effect(self, name: str, parameters: dict[str, float]) -> tuple[bool, str]:
+    def capture_noise_profile(self, parameters: dict[str, float]) -> tuple[bool, str]:
+        del parameters
+        return True, "Demo only: noise profile recorded; audio was not analysed."
+
+    def apply_effect(self, name: str, parameters: dict[str, float],
+                     clip_mode: str = "limit") -> tuple[bool, str]:
+        del clip_mode
         if self._track is None:
             return False, "Open a file first."
         self._history.append(self._track)

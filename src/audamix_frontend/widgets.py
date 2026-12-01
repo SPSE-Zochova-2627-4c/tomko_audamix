@@ -18,9 +18,10 @@ from PySide6.QtGui import (
     QResizeEvent,
     QWheelEvent,
 )
-from PySide6.QtWidgets import QDoubleSpinBox, QHBoxLayout, QLabel, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QWidget
 
 from .model import Label, TrackSnapshot
+from .numbers import DecimalSpinBox
 from .theme import color
 
 
@@ -494,9 +495,9 @@ class SelectionBar(QWidget):
         super().__init__(parent)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(8, 4, 8, 4)
-        self.start = QDoubleSpinBox(self)
-        self.end = QDoubleSpinBox(self)
-        self.length = QDoubleSpinBox(self)
+        self.start = DecimalSpinBox(self)
+        self.end = DecimalSpinBox(self)
+        self.length = DecimalSpinBox(self)
         for label, box in (("Start", self.start), ("End", self.end), ("Length", self.length)):
             box.setRange(0, 999999)
             box.setDecimals(3)

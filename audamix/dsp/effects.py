@@ -25,7 +25,9 @@ class Param:
     maximum: float
     decimals: int = 1
     suffix: str = ""
-    kind: str = "float"  # "float" or "bool" (stored as 0.0 / 1.0)
+    kind: str = "float"  # "float", "int" (whole number) or "bool" (stored as 0.0 / 1.0)
+    step: float | None = None  # arrow-key / wheel step; None means 10 ** -decimals
+    max_nyquist: bool = False  # maximum is also capped just below half the sample rate
 
 
 @dataclass(frozen=True)
@@ -34,6 +36,7 @@ class EffectSpec:
     group: str
     params: tuple[Param, ...]
     func: Callable[..., np.ndarray]
+    note: str = ""  # shown in the dialog under the parameters
 
 
 def _as2d(samples: np.ndarray) -> tuple[np.ndarray, Callable[[np.ndarray], np.ndarray]]:
@@ -260,57 +263,58 @@ def reverse(samples: np.ndarray, rate: int) -> np.ndarray:
 
 SPECS: dict[str, EffectSpec] = {
     "normalize": EffectSpec("Normalize", "Volume and Compression", (
-        Param("target_db", "Peak level", -1.0, -60.0, 0.0, 1, " dBFS"),
+        Param("target_db", "Peak level", -1.0, -60.0, 0.0, 1, " dBFS", step=0.5),
         Param("remove_dc", "Remove DC offset", 1.0, 0.0, 1.0, kind="bool"),
     ), normalize),
     "compressor": EffectSpec("Compressor", "Volume and Compression", (
-        Param("threshold_db", "Threshold", -18.0, -60.0, 0.0, 1, " dB"),
+        Param("threshold_db", "Threshold", -18.0, -60.0, 0.0, 1, " dB", step=0.5),
         Param("ratio", "Ratio", 2.0, 1.0, 20.0, 1, ":1"),
-        Param("attack_ms", "Attack", 10.0, 1.0, 200.0, 0, " ms"),
-        Param("release_ms", "Release", 100.0, 10.0, 2000.0, 0, " ms"),
-        Param("makeup_db", "Make-up gain", 0.0, 0.0, 24.0, 1, " dB"),
+        Param("attack_ms", "Attack", 10.0, 1.0, 200.0, 0, " ms", step=5.0),
+        Param("release_ms", "Release", 100.0, 10.0, 2000.0, 0, " ms", step=5.0),
+        Param("makeup_db", "Make-up gain", 0.0, 0.0, 24.0, 1, " dB", step=0.5),
     ), compressor),
     "limiter": EffectSpec("Limiter", "Volume and Compression", (
-        Param("limit_db", "Limit", -1.0, -24.0, 0.0, 1, " dBFS"),
-        Param("release_ms", "Release", 50.0, 5.0, 1000.0, 0, " ms"),
+        Param("limit_db", "Limit", -1.0, -24.0, 0.0, 1, " dBFS", step=0.5),
+        Param("release_ms", "Release", 50.0, 5.0, 1000.0, 0, " ms", step=5.0),
     ), limiter),
     "noise_gate": EffectSpec("Noise Gate", "Volume and Compression", (
-        Param("threshold_db", "Threshold", -40.0, -96.0, 0.0, 1, " dB"),
-        Param("release_ms", "Hold / release", 100.0, 5.0, 2000.0, 0, " ms"),
-        Param("floor_db", "Level when closed", -60.0, -96.0, 0.0, 1, " dB"),
+        Param("threshold_db", "Threshold", -40.0, -96.0, 0.0, 1, " dB", step=0.5),
+        Param("release_ms", "Hold / release", 100.0, 5.0, 2000.0, 0, " ms", step=5.0),
+        Param("floor_db", "Level when closed", -60.0, -96.0, 0.0, 1, " dB", step=0.5),
     ), noise_gate),
     "bass_treble": EffectSpec("Bass and Treble", "EQ and Filters", (
-        Param("bass_db", "Bass", 6.0, -24.0, 24.0, 1, " dB"),
-        Param("treble_db", "Treble", 0.0, -24.0, 24.0, 1, " dB"),
+        Param("bass_db", "Bass", 6.0, -24.0, 24.0, 1, " dB", step=0.5),
+        Param("treble_db", "Treble", 0.0, -24.0, 24.0, 1, " dB", step=0.5),
     ), bass_treble),
     "parametric_eq": EffectSpec("Parametric EQ", "EQ and Filters", (
-        Param("frequency", "Centre frequency", 1000.0, 20.0, 20000.0, 0, " Hz"),
-        Param("gain_db", "Gain", 6.0, -24.0, 24.0, 1, " dB"),
-        Param("q", "Q", 1.0, 0.1, 20.0, 2),
+        Param("frequency", "Centre frequency", 1000.0, 20.0, 20000.0, 0, " Hz", step=10.0,
+              max_nyquist=True),
+        Param("gain_db", "Gain", 6.0, -24.0, 24.0, 1, " dB", step=0.5),
+        Param("q", "Q", 1.0, 0.1, 20.0, 2, step=0.1),
     ), parametric_eq),
     "notch": EffectSpec("Notch Filter", "EQ and Filters", (
-        Param("frequency", "Frequency", 60.0, 20.0, 20000.0, 0, " Hz"),
-        Param("q", "Q", 10.0, 0.5, 100.0, 1),
+        Param("frequency", "Frequency", 60.0, 20.0, 20000.0, 0, " Hz", step=10.0, max_nyquist=True),
+        Param("q", "Q", 10.0, 0.5, 100.0, 1, step=0.1),
     ), notch),
     "echo": EffectSpec("Echo", "Delay and Modulation", (
-        Param("delay", "Delay", 0.5, 0.01, 5.0, 2, " s"),
-        Param("decay", "Decay", 0.5, 0.0, 0.95, 2),
-    ), echo),
+        Param("delay", "Delay", 0.5, 0.01, 5.0, 2, " s", step=0.05),
+        Param("decay", "Decay", 0.5, 0.0, 0.95, 2, step=0.05),
+    ), echo, note="Echo tails are cut at the end of the selection."),
     "phaser": EffectSpec("Phaser", "Delay and Modulation", (
-        Param("stages", "Stages", 4.0, 2.0, 12.0, 0),
-        Param("rate_hz", "LFO rate", 0.4, 0.05, 10.0, 2, " Hz"),
-        Param("depth", "Depth", 0.8, 0.0, 1.0, 2),
-        Param("mix", "Wet amount", 0.5, 0.0, 1.0, 2),
+        Param("stages", "Stages", 4.0, 2.0, 12.0, 0, kind="int", step=1.0),
+        Param("rate_hz", "LFO rate", 0.4, 0.05, 10.0, 2, " Hz", step=0.1),
+        Param("depth", "Depth", 0.8, 0.0, 1.0, 2, step=0.05),
+        Param("mix", "Wet amount", 0.5, 0.0, 1.0, 2, step=0.05),
     ), phaser),
     "wahwah": EffectSpec("Wahwah", "Delay and Modulation", (
-        Param("rate_hz", "LFO rate", 1.5, 0.05, 10.0, 2, " Hz"),
-        Param("depth", "Depth", 0.8, 0.0, 1.0, 2),
-        Param("resonance", "Resonance", 2.5, 0.5, 10.0, 1),
-        Param("mix", "Wet amount", 0.8, 0.0, 1.0, 2),
+        Param("rate_hz", "LFO rate", 1.5, 0.05, 10.0, 2, " Hz", step=0.1),
+        Param("depth", "Depth", 0.8, 0.0, 1.0, 2, step=0.05),
+        Param("resonance", "Resonance", 2.5, 0.5, 10.0, 1, step=0.1),
+        Param("mix", "Wet amount", 0.8, 0.0, 1.0, 2, step=0.05),
     ), wahwah),
     "tremolo": EffectSpec("Tremolo", "Delay and Modulation", (
-        Param("frequency", "Rate", 4.0, 0.1, 40.0, 1, " Hz"),
-        Param("depth", "Depth", 0.5, 0.0, 1.0, 2),
+        Param("frequency", "Rate", 4.0, 0.1, 40.0, 1, " Hz", step=0.1),
+        Param("depth", "Depth", 0.5, 0.0, 1.0, 2, step=0.05),
     ), tremolo),
     "distortion": EffectSpec("Distortion", "Distortion", (
         Param("drive", "Drive", 4.0, 1.0, 50.0, 1),
@@ -328,6 +332,8 @@ def apply_effect(name: str, samples: np.ndarray, rate: int, parameters: dict[str
         value = float(parameters.get(param.key, param.default))
         if not np.isfinite(value) or not param.minimum <= value <= param.maximum:
             raise ValueError(f"{param.label} must be between {param.minimum:g} and {param.maximum:g}")
+        if param.kind == "int" and value != round(value):
+            raise ValueError(f"{param.label} must be a whole number")
         values[param.key] = value
     result = spec.func(np.asarray(samples, dtype=np.float64), int(rate), **values)
     if result.shape != np.asarray(samples).shape:

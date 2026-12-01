@@ -30,8 +30,17 @@ from PySide6.QtWidgets import (
 
 from audamix.data.audio_data import SUPPORTED_AUDIO_EXTENSIONS
 from audamix.dsp.effects import SPECS as EFFECT_SPECS
+from audamix.dsp.effects import EffectSpec
 
-from .dialogs import EffectDialog, GenerateDialog, PreferencesDialog, device_key, format_statistics
+from .dialogs import (
+    TOOL_CHECKS,
+    TOOL_SPECS,
+    EffectDialog,
+    GenerateDialog,
+    PreferencesDialog,
+    device_key,
+    format_statistics,
+)
 from .model import SUPPORTED_AUDIO_FILTER, ProjectModel, Transport
 from .real_backend import AudioProject, AudioTransport
 from .theme import apply_theme
@@ -43,8 +52,8 @@ EXPORT_FILTERS = {
 }
 # Actions that need a non-empty selection / that change the audio structure.
 SELECTION_EDITS = ("cut", "copy", "delete", "trim", "silence", "fade_in", "fade_out")
-EFFECT_NAMES = ("gain", "lowpass", "highpass", "bandpass", "classical_denoise", "ai_denoise", "ai_declip",
-                *EFFECT_SPECS)
+EFFECT_NAMES = ("gain", "lowpass", "highpass", "bandpass", "classical_denoise", "noise_profile",
+                "noise_reduce", "ai_denoise", "ai_declip", *EFFECT_SPECS)
 GENERATORS = ("tone", "silence", "noise")
 
 
@@ -52,14 +61,15 @@ class EffectThread(QThread):
     result = Signal(bool, str)
 
     def __init__(self, project: ProjectModel, name: str, parameters: dict[str, float],
-                 parent: QWidget) -> None:
+                 clip_mode: str, parent: QWidget) -> None:
         super().__init__(parent)
         self._project = project
         self._name = name
         self._parameters = parameters
+        self._clip_mode = clip_mode
 
     def run(self) -> None:
-        self.result.emit(*self._project.apply_effect(self._name, self._parameters))
+        self.result.emit(*self._project.apply_effect(self._name, self._parameters, self._clip_mode))
 
 
 class MainWindow(QMainWindow):
@@ -189,9 +199,11 @@ class MainWindow(QMainWindow):
         self._action("about", "About Audamix").triggered.connect(self._about)
         for name, label in (("gain", "Change Gain…"), ("lowpass", "Low-Pass Filter…"),
                             ("highpass", "High-Pass Filter…"), ("bandpass", "Band-Pass Filter…"),
-                            ("classical_denoise", "Classical Denoise"),
+                            ("classical_denoise", "Median filter (clicks and crackle)"),
+                            ("noise_reduce", "Reduce Noise…"),
                             ("ai_denoise", "AI Denoise"), ("ai_declip", "AI Declip")):
             self._action(name, label).triggered.connect(self._effect)
+        self._action("noise_profile", "Get Noise Profile").triggered.connect(self._noise_profile)
         for name, spec in EFFECT_SPECS.items():
             self._action(name, spec.title + ("…" if spec.params else "")).triggered.connect(self._effect)
 
@@ -207,7 +219,7 @@ class MainWindow(QMainWindow):
             ("Transport", ("play", "pause", "stop", "skip_start", "skip_end", "loop_play", "loop")),
             ("Tracks", ("mute", "solo", "collapse", "close_track")),
             ("Effects", ("gain", "lowpass", "highpass", "bandpass", "classical_denoise",
-                         "ai_denoise", "ai_declip")),
+                         "noise_profile", "noise_reduce", "ai_denoise", "ai_declip")),
             ("Generate", tuple(f"generate_{kind}" for kind in GENERATORS)),
             ("Analyze", ("statistics",)),
             ("Help", ("about",)),
@@ -918,25 +930,17 @@ class MainWindow(QMainWindow):
             return
         name = sender.objectName()
         parameters: dict[str, float] = {}
-        if name == "gain":
-            value, accepted = QInputDialog.getDouble(self, "Gain", "Gain (dB)", 0.0, -60, 24, 1)
-            if not accepted:
-                return
-            parameters["dB"] = value
-        elif name in {"lowpass", "highpass", "bandpass"}:
+        clip_mode = "limit"
+        spec = TOOL_SPECS.get(name) or EFFECT_SPECS.get(name)
+        if spec is not None and spec.params:
             track = self.project.snapshot()
-            maximum = max(1.0, track.sample_rate / 2 - 1) if track is not None else 22049.0
-            value, accepted = QInputDialog.getDouble(
-                self, "Filter", "Frequency (Hz)", min(2000.0, maximum), 1, maximum, 0,
-            )
-            if not accepted:
-                return
-            parameters["Hz"] = value
-        elif name in EFFECT_SPECS and EFFECT_SPECS[name].params:
-            dialog = EffectDialog(EFFECT_SPECS[name], self)
+            dialog = EffectDialog(spec, self, sample_rate=track.sample_rate if track else None,
+                                  values=self._saved_values(name, spec), check=TOOL_CHECKS.get(name))
             if dialog.exec() != EffectDialog.DialogCode.Accepted:
                 return
             parameters.update(dialog.parameters())
+            clip_mode = dialog.clip_mode()
+            self._remember_values(name, spec, parameters)
         start, end = self.selection
         if end > start:
             parameters["start"] = start
@@ -949,12 +953,41 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(
             f"Applying {name} to selection…" if "start" in parameters else f"Applying {name}…"
         )
-        thread = EffectThread(self.project, name, parameters, self)
+        thread = EffectThread(self.project, name, parameters, clip_mode, self)
         self._effect_thread = thread
         thread.result.connect(self._finish_effect)
         thread.finished.connect(self._effect_finished)
         self._refresh()
         thread.start()
+
+    @Slot(bool)
+    def _noise_profile(self, checked: bool = False) -> None:
+        del checked
+        if self._effect_thread is not None:
+            return
+        start, end = self.selection
+        if end <= start:
+            self.statusBar().showMessage("Select noise-only audio first.")
+            return
+        ok, message = self.project.capture_noise_profile({"start": start, "end": end})
+        self.statusBar().showMessage(message)
+        if not ok:
+            QMessageBox.warning(self, "Noise profile", message)
+
+    def _saved_values(self, name: str, spec: EffectSpec) -> dict[str, float]:
+        """Values the user accepted last time for this effect, from the settings file."""
+        values: dict[str, float] = {}
+        for param in spec.params:
+            try:
+                values[param.key] = float(self.settings.value(f"effects/{name}/{param.key}"))
+            except (TypeError, ValueError):
+                continue
+        return values
+
+    def _remember_values(self, name: str, spec: EffectSpec, parameters: dict[str, float]) -> None:
+        for param in spec.params:
+            if param.key in parameters:
+                self.settings.setValue(f"effects/{name}/{param.key}", parameters[param.key])
 
     @Slot(bool, str)
     def _finish_effect(self, ok: bool, message: str) -> None:

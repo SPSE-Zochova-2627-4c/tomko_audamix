@@ -13,12 +13,26 @@ from PySide6.QtMultimedia import QAudioOutput, QMediaDevices, QMediaPlayer
 
 from audamix.data.audio_data import AudioData
 from audamix.dsp import editing, effects
-from audamix.dsp.signal_processor import SignalProcessor
+from audamix.dsp.signal_processor import STFT_SIZE, SignalProcessor
 
 from .dialogs import device_key
 from .model import Label, TrackSnapshot
 
 _State = tuple[AudioData, tuple[Label, ...]]
+
+# What to do when an effect would go above full scale: limit the peaks of the processed part,
+# lower the whole track, or refuse.
+CLIP_MODES = ("limit", "scale", "cancel")
+CLIP_CEILING_DB = -0.1
+# Filters and EQ start a little before the selection so their state has settled when it begins.
+CONTEXT_SECONDS = 0.5
+CONTEXT_EFFECTS = frozenset({"lowpass", "highpass", "bandpass", "bass_treble", "parametric_eq", "notch"})
+# Reversing or inverting does not fade into the original audio: the blend would mix moments.
+EDGE_BLEND_SKIP = frozenset({"reverse", "invert"})
+
+
+def _default(name: str, key: str) -> float:
+    return next(param.default for param in effects.SPECS[name].params if param.key == key)
 
 
 def _remap_after_delete(labels: tuple[Label, ...], start: float, end: float) -> tuple[Label, ...]:
@@ -59,6 +73,7 @@ class AudioProject:
         self._preview_dir: tempfile.TemporaryDirectory[str] | None = None
         self._preview_key: tuple[int, tuple[bool, bool, float, float]] | None = None
         self._preview_file = ""
+        self._noise: tuple[NDArray[np.float64], int] | None = None  # (samples, sample rate)
 
     def snapshot(self) -> TrackSnapshot | None:
         return self._snapshot
@@ -91,6 +106,7 @@ class AudioProject:
         self._source = Path(path).resolve()
         self._history.clear()
         self._redo.clear()
+        self._noise = None  # a noise profile belongs to the file it was taken from
         self._controls = (False, False, 1.0, 0.0)
         return True, f"Opened {Path(path).name}"
 
@@ -147,25 +163,50 @@ class AudioProject:
         self._revision += 1
         self._rebuild_snapshot()
 
-    def apply_effect(self, name: str, parameters: dict[str, float]) -> tuple[bool, str]:
+    def apply_effect(self, name: str, parameters: dict[str, float],
+                     clip_mode: str = "limit") -> tuple[bool, str]:
         if self._audio is None or self._audio.samples is None:
             return False, "Open an audio file first."
+        if clip_mode not in CLIP_MODES:
+            return False, f"Unknown clip mode: {clip_mode}"
+        audio = self._audio
+        assert audio.samples is not None
+        rate = int(audio.metadata["sample_rate"])
+        frames = audio.samples.shape[0]
         region = self._range(parameters)
-        source = self._audio
-        if region is not None:
-            source = self._with_samples(self._audio.samples[region[0]:region[1]])
+        start, end = region if region is not None else (0, frames)
+        delay = float(parameters.get("delay", _default("echo", "delay")))
+        if name == "echo" and round(delay * rate) >= end - start:
+            return False, "Delay is longer than the selection; nothing to echo."
+        pad = round(CONTEXT_SECONDS * rate) if region is not None and name in CONTEXT_EFFECTS else 0
+        first = max(0, start - pad)
+        source = self._with_samples(audio.samples[first:end])
+        notice = ""
         try:
             with warnings.catch_warnings(record=True) as notices:
                 warnings.simplefilter("always")
-                processor = SignalProcessor(source)
+                processor = SignalProcessor(source, protect="keep")
                 if name == "gain":
                     output = processor.adjust_volume(10 ** (parameters["dB"] / 20))
                 elif name in {"lowpass", "highpass", "bandpass"}:
-                    output = processor.apply_filter(name, parameters["Hz"])
+                    output = processor.apply_filter(
+                        name, parameters["Hz"], q_factor=float(parameters.get("q", 1.0)),
+                        order=int(parameters.get("order", 2)))
                 elif name == "classical_denoise":
                     output = processor.classical_denoise()
+                elif name == "noise_reduce":
+                    if self._noise is None:
+                        return False, ("Take a noise profile first: select noise-only audio and "
+                                       "choose Effects → Get Noise Profile.")
+                    noise, noise_rate = self._noise
+                    if noise_rate != rate:
+                        return False, "The noise profile has another sample rate; take a new one."
+                    assert source.samples is not None
+                    if noise.shape[1:] != source.samples.shape[1:]:
+                        return False, "The noise profile has another channel count; take a new one."
+                    output = processor.classical_denoise(
+                        noise, reduction_db=float(parameters.get("reduction_db", 12.0)))
                 elif name in effects.SPECS:
-                    rate = int(source.metadata["sample_rate"])
                     assert source.samples is not None
                     output = processor.from_samples(
                         effects.apply_effect(name, source.samples, rate, parameters))
@@ -181,20 +222,55 @@ class AudioProject:
                         return False, message
                 else:
                     return False, f"Unknown effect: {name}"
+                assert output.samples is not None
+                wet = output.samples
                 if region is not None:
-                    assert output.samples is not None
-                    if output.samples.shape != source.samples.shape:
+                    wet = wet[start - first:]  # drop the context that was only needed for settling
+                    if wet.shape[0] != end - start:
                         return False, f"{name} changed the length of the selection; nothing was applied."
-                    merged = self._audio.samples.copy()
-                    merged[region[0]:region[1]] = output.samples
-                    output = self._with_samples(merged)
+                    if name not in EDGE_BLEND_SKIP:
+                        wet = editing.blend_edges(audio.samples[start:end], wet, rate,
+                                                  fade_in=start > 0, fade_out=end < frames)
+                    result = audio.samples.copy()
+                    result[start:end] = wet
+                else:
+                    result = np.array(wet, dtype=np.float64, copy=True)
+                peak = float(np.max(np.abs(result), initial=0.0))
+                if peak > 1.0:
+                    if clip_mode == "cancel":
+                        return False, f"{name} would go above full scale; nothing was applied."
+                    if clip_mode == "scale":
+                        result = result / peak
+                        notice = f"whole track lowered by {20 * np.log10(peak):.1f} dB"
+                    elif region is None:
+                        result = effects.limiter(result, rate, limit_db=CLIP_CEILING_DB)
+                        notice = "peaks limited"
+                    else:
+                        result[start:end] = effects.limiter(wet, rate, limit_db=CLIP_CEILING_DB)
+                        notice = "peaks limited"
+                final = self._with_samples(result)
         except Exception as exc:
             return False, f"{name} failed: {exc}"
-        self._commit(output)
+        self._commit(final)
         message = f"Applied {name.replace('_', ' ')}" + (" to selection" if region is not None else "")
+        if notice:
+            message += "; " + notice
         if notices:
-            message += "; " + "; ".join(str(notice.message) for notice in notices)
+            message += "; " + "; ".join(str(item.message) for item in notices)
         return True, message
+
+    def capture_noise_profile(self, parameters: dict[str, float]) -> tuple[bool, str]:
+        """Remember the selected audio as the noise profile for Reduce Noise."""
+        if self._audio is None or self._audio.samples is None:
+            return False, "Open an audio file first."
+        rate = int(self._audio.metadata["sample_rate"])
+        frames = self._audio.samples.shape[0]
+        start = editing.to_index(float(parameters.get("start", 0.0)), rate, frames)
+        end = editing.to_index(float(parameters.get("end", 0.0)), rate, frames)
+        if end - start < STFT_SIZE:
+            return False, f"Select at least {STFT_SIZE} samples of noise-only audio first."
+        self._noise = (np.array(self._audio.samples[start:end], dtype=np.float64, copy=True), rate)
+        return True, f"Noise profile taken from {(end - start) / rate:.2f} s"
 
     def edit(self, name: str, parameters: dict[str, float]) -> tuple[bool, str]:
         """Structural edits: cut/copy/paste/delete/trim/silence/fades and generators."""

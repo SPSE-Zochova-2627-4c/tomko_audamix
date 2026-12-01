@@ -1,0 +1,534 @@
+% Options for packages loaded elsewhere
+\PassOptionsToPackage{unicode}{hyperref}
+\PassOptionsToPackage{hyphens}{url}
+\documentclass[11pt,a4paper,slovak]{article}
+\usepackage{xcolor}
+\usepackage[a4paper,margin=2.4cm]{geometry}
+\usepackage{float}
+\usepackage{tabularx}
+\usepackage{graphicx}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
+\usepackage{enumitem}
+\renewcommand{\figurename}{Obrázok}
+\tikzset{blok/.style={draw,rounded corners=2pt,align=center,minimum height=1cm,minimum width=2.3cm,fill=blue!6},sipka/.style={-{Latex[length=2.5mm]},thick}}
+\usepackage{amsmath,amssymb}
+\setcounter{secnumdepth}{-\maxdimen} % remove section numbering
+\usepackage{iftex}
+\ifPDFTeX
+  \usepackage[T1]{fontenc}
+  \usepackage[utf8]{inputenc}
+  \usepackage{textcomp} % provide euro and other symbols
+\else % if luatex or xetex
+  \usepackage{unicode-math} % this also loads fontspec
+  \defaultfontfeatures{Scale=MatchLowercase}
+  \defaultfontfeatures[\rmfamily]{Ligatures=TeX,Scale=1}
+\fi
+\usepackage{lmodern}
+\ifPDFTeX\else
+  % xetex/luatex font selection
+\fi
+% Use upquote if available, for straight quotes in verbatim environments
+\IfFileExists{upquote.sty}{\usepackage{upquote}}{}
+\IfFileExists{microtype.sty}{% use microtype if available
+  \usepackage[]{microtype}
+  \UseMicrotypeSet[protrusion]{basicmath} % disable protrusion for tt fonts
+}{}
+\makeatletter
+\@ifundefined{KOMAClassName}{% if non-KOMA class
+  \IfFileExists{parskip.sty}{%
+    \usepackage{parskip}
+  }{% else
+    \setlength{\parindent}{0pt}
+    \setlength{\parskip}{6pt plus 2pt minus 1pt}}
+}{% if KOMA class
+  \KOMAoptions{parskip=half}}
+\makeatother
+\usepackage{color}
+\usepackage{fancyvrb}
+\newcommand{\VerbBar}{|}
+\newcommand{\VERB}{\Verb[commandchars=\\\{\}]}
+\DefineVerbatimEnvironment{Highlighting}{Verbatim}{commandchars=\\\{\}}
+% Add ',fontsize=\small' for more characters per line
+\newenvironment{Shaded}{}{}
+\newcommand{\AlertTok}[1]{\textcolor[rgb]{1.00,0.00,0.00}{\textbf{#1}}}
+\newcommand{\AnnotationTok}[1]{\textcolor[rgb]{0.38,0.63,0.69}{\textbf{\textit{#1}}}}
+\newcommand{\AttributeTok}[1]{\textcolor[rgb]{0.49,0.56,0.16}{#1}}
+\newcommand{\BaseNTok}[1]{\textcolor[rgb]{0.25,0.63,0.44}{#1}}
+\newcommand{\BuiltInTok}[1]{\textcolor[rgb]{0.00,0.50,0.00}{#1}}
+\newcommand{\CharTok}[1]{\textcolor[rgb]{0.25,0.44,0.63}{#1}}
+\newcommand{\CommentTok}[1]{\textcolor[rgb]{0.38,0.63,0.69}{\textit{#1}}}
+\newcommand{\CommentVarTok}[1]{\textcolor[rgb]{0.38,0.63,0.69}{\textbf{\textit{#1}}}}
+\newcommand{\ConstantTok}[1]{\textcolor[rgb]{0.53,0.00,0.00}{#1}}
+\newcommand{\ControlFlowTok}[1]{\textcolor[rgb]{0.00,0.44,0.13}{\textbf{#1}}}
+\newcommand{\DataTypeTok}[1]{\textcolor[rgb]{0.56,0.13,0.00}{#1}}
+\newcommand{\DecValTok}[1]{\textcolor[rgb]{0.25,0.63,0.44}{#1}}
+\newcommand{\DocumentationTok}[1]{\textcolor[rgb]{0.73,0.13,0.13}{\textit{#1}}}
+\newcommand{\ErrorTok}[1]{\textcolor[rgb]{1.00,0.00,0.00}{\textbf{#1}}}
+\newcommand{\ExtensionTok}[1]{#1}
+\newcommand{\FloatTok}[1]{\textcolor[rgb]{0.25,0.63,0.44}{#1}}
+\newcommand{\FunctionTok}[1]{\textcolor[rgb]{0.02,0.16,0.49}{#1}}
+\newcommand{\ImportTok}[1]{\textcolor[rgb]{0.00,0.50,0.00}{\textbf{#1}}}
+\newcommand{\InformationTok}[1]{\textcolor[rgb]{0.38,0.63,0.69}{\textbf{\textit{#1}}}}
+\newcommand{\KeywordTok}[1]{\textcolor[rgb]{0.00,0.44,0.13}{\textbf{#1}}}
+\newcommand{\NormalTok}[1]{#1}
+\newcommand{\OperatorTok}[1]{\textcolor[rgb]{0.40,0.40,0.40}{#1}}
+\newcommand{\OtherTok}[1]{\textcolor[rgb]{0.00,0.44,0.13}{#1}}
+\newcommand{\PreprocessorTok}[1]{\textcolor[rgb]{0.74,0.48,0.00}{#1}}
+\newcommand{\RegionMarkerTok}[1]{#1}
+\newcommand{\SpecialCharTok}[1]{\textcolor[rgb]{0.25,0.44,0.63}{#1}}
+\newcommand{\SpecialStringTok}[1]{\textcolor[rgb]{0.73,0.40,0.53}{#1}}
+\newcommand{\StringTok}[1]{\textcolor[rgb]{0.25,0.44,0.63}{#1}}
+\newcommand{\VariableTok}[1]{\textcolor[rgb]{0.10,0.09,0.49}{#1}}
+\newcommand{\VerbatimStringTok}[1]{\textcolor[rgb]{0.25,0.44,0.63}{#1}}
+\newcommand{\WarningTok}[1]{\textcolor[rgb]{0.38,0.63,0.69}{\textbf{\textit{#1}}}}
+\usepackage{longtable,booktabs,array}
+\usepackage{caption}
+\captionsetup[table]{skip=6pt}
+\newcounter{none} % for unnumbered tables
+\usepackage{calc} % for calculating minipage widths
+% Correct order of tables after \paragraph or \subparagraph
+\usepackage{etoolbox}
+\makeatletter
+\patchcmd\longtable{\par}{\if@noskipsec\mbox{}\fi\par}{}{}
+\makeatother
+% Allow footnotes in longtable head/foot
+\IfFileExists{footnotehyper.sty}{\usepackage{footnotehyper}}{\usepackage{footnote}}
+\makesavenoteenv{longtable}
+\ifLuaTeX
+\usepackage[bidi=basic,shorthands=off]{babel}
+\else
+\usepackage[bidi=default,shorthands=off]{babel}
+\fi
+\ifLuaTeX
+  \usepackage{selnolig} % disable illegal ligatures
+\fi
+\setlength{\emergencystretch}{3em} % prevent overfull lines
+\providecommand{\tightlist}{%
+  \setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}}
+\usepackage{bookmark}
+\IfFileExists{xurl.sty}{\usepackage{xurl}}{} % add URL line breaks if available
+\urlstyle{same}
+% fallback for those not using the hyperref driver hyperxmp:
+\makeatletter
+\@ifundefined{xmpquote}{\newcommand{\xmpquote}[1]{#1}}{}
+\makeatother
+\hypersetup{
+  pdflang={sk},
+  hidelinks,
+  pdftitle={Opis projektu: Audamix},
+  pdfauthor={Alexander Tomko},
+  pdfcreator={LaTeX}}
+
+\author{}
+\date{}
+
+\begin{document}
+
+\begin{titlepage}
+    \centering
+    \vspace*{\fill}
+
+    {\LARGE Opis projektu: Audamix\par}
+    {\large Priebežná technická dokumentácia\par}
+    \vspace{1cm}
+
+    {\large Alexander Tomko IV.C\par}
+    \vspace{0.5cm}
+
+    {\large November 2026\par}
+
+    \vspace*{\fill}
+\end{titlepage}
+
+{\def\LTcaptype{none} % do not increment counter
+\begin{longtable}[]{@{}ll@{}}
+\toprule\noalign{}
+Typ dokumentu & Rozsah / stav \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+Priebežná technická dokumentácia & Stav k 29. 11. 2026 \\
+Autor & Alexander Tomko \\
+Zameranie & Aktuálne implementovaná verzia \\
+\end{longtable}
+}
+
+\subsection{1. Úvod a charakteristika
+projektu}\label{uxfavod-a-charakteristika-projektu}
+
+Audamix je jednoduchý desktopový editor lokálnych audio súborov.
+Používateľ otvorí zvukový súbor, upraví ho a uloží výsledok do nového
+súboru. Aplikácia sa spúšťa príkazom \texttt{python\ audamix.py} a
+poskytuje grafické rozhranie s priebehom signálu, výberom úseku,
+prehrávaním a menu s úpravami a efektmi. Súčasťou je aj príkazový riadok
+\texttt{python\ -m\ audamix.main} pre načítanie údajov, dávkové
+spracovanie a export bez grafického rozhrania.
+
+Projekt sa zameriava na tri veci: spoľahlivé načítanie a zápis bežných
+audio formátov, klasické úpravy zvuku, ktoré zachovávajú dĺžku nahrávky,
+a voliteľné neurónové úpravy s pretrénovanými modelmi. Audamix nie je
+profesionálna DAW ani náhrada za Audacity; ide o overiteľný prototyp
+editora s jasne vymedzenou funkčnosťou.
+
+\subsubsection{1.1 Cieľ aplikácie}\label{cieux13e-aplikuxe1cie}
+
+Cieľom je umožniť jednoduchú úpravu jednej stopy: označiť úsek,
+aplikovať na ňom efekt, vrátiť zmenu späť a uložiť výsledok. Každá
+operácia má mať predvídateľný výsledok a jasné hlásenie, ak zlyhá. Pri
+chybe sa zvuk nesmie potichu zmeniť.
+
+\subsection{2. Architektúra a
+technológie}\label{architektuxfara-a-technoluxf3gie}
+
+Projekt je rozdelený na dve časti:
+
+\begin{itemize}
+\tightlist
+\item
+  \textbf{\texttt{audamix/}} --- dátová a výpočtová vrstva bez grafiky:
+
+  \begin{itemize}
+  \tightlist
+  \item
+    \texttt{data/audio\_data.py} načíta a uloží audio cez SoundFile a
+    drží vzorky ako NumPy pole,
+  \item
+    \texttt{dsp/} obsahuje klasické spracovanie
+    (\texttt{signal\_processor.py}), strihové operácie
+    (\texttt{editing.py}) a 14 efektov v registri \texttt{SPECS} (\texttt{effects.py}),
+  \item
+    \texttt{ai/audio\_ai.py} obsahuje voliteľné neurónové operácie,
+  \item
+    \texttt{processor.py} a \texttt{main.py} tvoria CLI a jednokrokový
+    undo mechanizmus.
+  \end{itemize}
+\item
+  \textbf{\texttt{src/audamix\_frontend/}} --- Qt rozhranie:
+
+  \begin{itemize}
+  \tightlist
+  \item
+    \texttt{window.py}, \texttt{widgets.py}, \texttt{dialogs.py} a
+    \texttt{theme.py} tvoria okno, priebeh, dialógy a tému,
+  \item
+    \texttt{model.py} definuje protokoly a \texttt{real\_backend.py}
+    pripája reálne adaptéry na audio jadro a prehrávanie.
+  \end{itemize}
+\end{itemize}
+
+{\def\LTcaptype{none} % do not increment counter
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 2\tabcolsep) * \real{0.5000}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 2\tabcolsep) * \real{0.5000}}@{}}
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Technológia
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Použitie
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+Python 3.11+ & Celá logika aplikácie \\
+PySide6 (Qt Widgets, Qt Multimedia) & Okno, interakcia, prehrávanie
+náhľadu \\
+SoundFile (libsndfile) & Čítanie a zápis WAV, FLAC, OGG/Opus, AIFF, AU,
+CAF a MP3 \\
+NumPy, SciPy & Výpočty nad vzorkami, filtre, FFT, STFT \\
+PyTorch, DeepFilterNet, VoiceFixer & Voliteľné AI operácie (iba so
+\texttt{requirements-ai.txt}) \\
+pytest, pytest-qt, ruff, mypy & Testovanie, kontrola štýlu a typov \\
+\end{longtable}
+}
+
+Dôležitým návrhovým rozhodnutím je, že DSP a AI funkcie sú čisté: prijmú
+vzorky a vrátia nové, vstup nemenia. Aplikácia tak môže každú zmenu
+bezpečne vrátiť späť a náhľad zodpovedá exportu.
+
+\subsubsection{2.1 Tok dát}\label{tok-dat}
+
+Pri otvorení súboru \texttt{AudioData.load} načíta vzorky cez SoundFile a uloží ich ako pole NumPy. Mono audio je jednorozmerné pole, viackanálové audio je pole s tvarom (počet vzoriek, počet kanálov). Spolu so vzorkami sa uchovávajú názov, vzorkovacia frekvencia, počet kanálov, formát, subtyp a dĺžka nahrávky.
+
+Úprava prebieha tak, že \texttt{SignalProcessor} alebo \texttt{AudioAI} vezme vstup a vráti nový objekt \texttt{AudioData} s upravenými vzorkami a skopírovanými metadátami. Pri uložení \texttt{AudioData.save} sa zapíšu aktuálne vzorky a výsledný formát určuje prípona výstupného súboru.
+
+Grafická vrstva drží históriu zmien ako zoznam predchádzajúcich objektov. Undo je preto len návrat na predchádzajúci záznam bez nového výpočtu. Náhľad prehrávania sa zapisuje do dočasného WAV súboru a prehráva cez Qt Multimedia. Stlmenie, hlasitosť a panoráma sa uplatnia na náhľad aj na export rovnakým spôsobom.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[node distance=0.35cm, every node/.style={font=\small}]
+\node[blok] (in) {Súbor\\(WAV, FLAC, MP3, \ldots)};
+\node[blok, right=of in] (load) {\texttt{AudioData.load}\\(SoundFile)};
+\node[blok, right=of load] (proc) {\texttt{SignalProcessor}\\alebo \texttt{AudioAI}};
+\node[blok, right=of proc] (res) {Nový \texttt{AudioData}\\+ metadáta};
+\node[blok, right=of res] (out) {\texttt{AudioData.save}\\(export)};
+\draw[sipka] (in) -- (load);
+\draw[sipka] (load) -- (proc);
+\draw[sipka] (proc) -- (res);
+\draw[sipka] (res) -- (out);
+\end{tikzpicture}
+\caption{Tok audia od načítania po export.}
+\end{figure}
+
+\subsubsection{2.2 Používateľské rozhranie}
+
+Hlavné okno vytvára zdieľané akcie (\texttt{QAction}) pre menu aj klávesové skratky, takže rovnaký príkaz funguje z menu aj z klávesnice. Priebeh zobrazuje \texttt{WaveformView}, ktorý kreslí každý kanál zvlášť a hotový obraz si uchováva v pamäti. Výber a kurzor sa kreslia nad týmto obrazom, takže sa priebeh nepočíta pri každom pohybe myšou. Prevod času na pixely zabezpečuje \texttt{ViewState}, ktorý podľa zoomu upravuje aj hustotu značiek na časovej osi. Geometria okna, rozloženie panelov a téma sa ukladajú cez \texttt{QSettings}, takže sa obnovia pri ďalšom spustení.
+
+\newpage
+
+\subsection{3. Funkcie}\label{funkcie}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{obrazok_aplikacia.png}
+\caption{Hlavné okno Audamixu s otvoreným súborom a označeným úsekom od 3 do 7 sekúnd.}
+\end{figure}
+
+\textbf{Načítanie a export.} Súbor sa otvára cez \emph{File → Open}
+alebo pretiahnutím do okna. Zobrazia sa skutočné metadáta a priebeh.
+Export zohľadní stlmenie, hlasitosť a panoramu stopy a nedovolí prepísať
+pôvodný vstupný súbor.
+
+\textbf{Výber a strih.} Úsek sa označí ťahaním po priebehu. Podporované
+sú Cut, Copy, Paste, Delete, Trim to Selection a Silence. Zoom,
+posúvanie a kurzor pracujú nad priebehom, nie nad textovými hodnotami.
+
+\textbf{Klasické efekty.} Efekty sa aplikujú na označený úsek alebo na
+celú stopu a zachovávajú dĺžku audia:
+
+\begin{itemize}
+\tightlist
+\item
+  základné: Gain, Low-Pass, High-Pass, Band-Pass, klasické odšumenie
+  (mediánový filter alebo STFT s profilom šumu),
+\item
+  podľa Audacity: Normalize, Compressor, Limiter, Noise Gate, Bass and
+  Treble, Parametric EQ, Notch Filter, Echo, Phaser, Wahwah, Tremolo,
+  Distortion, Invert, Reverse.
+\end{itemize}
+
+Parametre sa zadávajú v dialógu a každý efekt je overený testom na
+známom signáli.
+
+\textbf{Generovanie a analýza.} Generate vloží tón, ticho alebo biely
+šum. Analyze → Statistics zobrazí špičku, RMS, DC offset, počet
+orezaných vzoriek a dominantnú frekvenciu. View → Spectrogram prepne
+priebeh na spektrogram.
+
+\textbf{Undo, Redo a labely.} Ctrl+Z a Ctrl+Y vrátia alebo zopakujú
+zmenu. Labely sa dajú pridávať a upravovať, ale nie sú súčasťou exportu.
+
+\textbf{Prehrávanie.} Play prehrá výber alebo celú stopu cez systémový
+výstup. Loop opakuje výber. Na výber výstupného zariadenia slúži menu
+Output Device.
+
+\textbf{Voliteľné AI operácie.}
+
+\begin{itemize}
+\tightlist
+\item
+  \emph{AI Denoise} používa predtrénovaný model DeepFilterNet3 na
+  odšumenie hlavne reči.
+\item
+  \emph{AI Declip} používa VoiceFixer; výsledok je odhad a aplikácia to
+  aj oznamuje.
+\item
+  Bez nainštalovaných závislostí sa operácia odmietne s hlásením a audio
+  sa nezmení.
+\end{itemize}
+
+\textbf{Príkazový riadok.} \texttt{info}, \texttt{edit},
+\texttt{process} (reťazí AI odšumenie, declip, filter a hlasitosť),
+\texttt{batch} (spracuje adresár) a \texttt{generate-silence}.
+
+\textbf{Export.} Export zapíše výsledok do nového súboru vo formáte podľa prípony. Pôvodný vstupný súbor sa cez export prepísať nedá.
+
+\textbf{Ovládanie.} Koliesko myši posúva časovú os a Ctrl + koliesko mení zoom okolo kurzora. Nástroj Zoom priblíži ľavým tlačidlom a oddiali pravým. Dlhšie efekty bežia na pozadí s indikátorom priebehu a počas nich sú konfliktné akcie zablokované.
+
+\textbf{Stereo a meter.} Stereo kanály sa zobrazujú oddelene. Meter ukazuje špičkovú úroveň každého kanála po stlmení, hlasitosti a panoráme v 50 ms okne od kurzora.
+
+\textbf{Efekty na výbere.} Ak je úsek označený, efekt sa počíta len na ňom a výsledok sa vloží späť na pôvodné miesto, takže dĺžka stopy ostane rovnaká. Ak by efekt dĺžku zmenil, operácia sa odmietne a audio sa nezmení.
+
+\newpage
+
+\subsection{4. Implementácia, testovanie a
+overenie}\label{implementuxe1cia-testovanie-a-overenie}
+
+\subsubsection{4.1 Postup implementácie}\label{postup-implementuxe1cie}
+
+Projekt vznikal iteratívne v Pythone. Každý krok pridal jednu vrstvu a
+dal sa overiť pred ďalším. Prehľad podľa histórie repozitára:
+
+{\def\LTcaptype{none} % do not increment counter
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3333}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3333}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3333}}@{}}
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Obdobie (git)
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Krok
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Výsledok
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+2. 10. 2026 & Počiatočný commit & Začiatok repozitára s prvotnou dátovou
+vrstvou \\
+9. 10. 2026 & Predtrénované odšumenie & Voliteľný AI modul
+\texttt{AudioAI} s DeepFilterNet3 a klasické odšumenie v
+\texttt{SignalProcessor} \\
+21. 10. 2026 & Qt prototyp rozhrania & Hlavné okno, priebeh, výber,
+dialógy a téma; rozhranie definované cez protokoly \texttt{ProjectModel}
+a \texttt{Transport} \\
+21. 10. 2026 & Napojenie GUI na audio jadro & Adaptéry
+\texttt{real\_backend.py} pripájajú okno na \texttt{AudioData},
+\texttt{SignalProcessor} a Qt Multimedia; priame spustenie cez
+\texttt{audamix.py} \\
+21. 10. 2026 & Voliteľné AI závislosti & Torch, DeepFilterNet a
+VoiceFixer sú v \texttt{requirements-ai.txt}, základná aplikácia ich
+nevyžaduje \\
+13. 11. 2026 & Bezpečnosť súborov a čistenie & Zlepšenie práce so
+súbormi a čistenie projektu; export nesmie prepísať vstupný súbor \\
+23. 11. 2026 & Efekty a strih & Modul \texttt{dsp/editing.py} (strih,
+Fade, Silence, generátory, štatistiky) a \texttt{dsp/effects.py} (14
+efektov podľa Audacity s registrom \texttt{SPECS}) \\
+\end{longtable}
+}
+
+Architektúra vznikla rozdelením na vrstvy:
+
+\begin{itemize}
+\tightlist
+\item
+  \textbf{Dátová a výpočtová vrstva} (\texttt{audamix/}) nemá závislosť
+  na grafike. Každá operácia je čistá funkcia: prijme pole vzoriek a
+  vráti nové pole, vstup nemení. Tým sa dá históriu undo držať ako
+  zoznam predchádzajúcich objektov.
+\item
+  \textbf{Register efektov} (\texttt{SPECS} v \texttt{effects.py})
+  popisuje každý efekt názvom, skupinou a parametrami s rozsahom a
+  predvolenou hodnotou. Dialógy a menu sa z neho generujú a
+  \texttt{apply\_effect} pred spustením overí všetky hodnoty. Pridanie
+  nového efektu tak nevyžaduje zmenu v rozhraní.
+\item
+  \textbf{Ochrana dĺžky a výberu:} efekt na výbere sa spustí na úseku a
+  výsledok sa vloží späť do pôvodnej stopy. Ak by efekt zmenil dĺžku,
+  operácia sa zruší a audio ostane nezmenené.
+\item
+  \textbf{Qt rozhranie} beží na hlavnom vlákne. Dlhšie efekty sa
+  spúšťajú vo vlákne \texttt{QThread} s indikátorom priebehu; počas nich
+  sú konfliktné akcie zablokované.
+\item
+  \textbf{Voliteľné AI} sa načítava až pri použití. Bez Torchu aplikácia
+  štartuje a klasické efekty fungujú normálne; AI operácia vráti
+  hlásenie namiesto potichu zmeneného audia.
+\item
+  \textbf{Príkazový riadok} (\texttt{audamix/main.py}) používa tie isté
+  funkcie ako GUI, takže obe rozhrania dávajú rovnaký výsledok.
+\end{itemize}
+
+Kód má približne 4 200 riadkov Pythonu v \texttt{audamix/} a
+\texttt{src/audamix\_frontend/}.
+
+\subsubsection{4.2 Testy}\label{testy}
+
+Aktuálne testy pre GUI, strih a efekty prešli v projektovom virtuálnom
+prostredí (Python 3.14, PySide6, NumPy, SciPy, SoundFile) v offscreen
+režime:
+
+\begin{Shaded}
+\begin{Highlighting}[]
+\NormalTok{QT\_QPA\_PLATFORM=offscreen .venv/bin/python {-}m pytest tests/test\_effects.py tests/test\_editing.py tests/test\_frontend.py {-}q}
+\NormalTok{→ 49 passed}
+\end{Highlighting}
+\end{Shaded}
+
+Test obsahuje overenie efektov na známych signáloch, výber a strih,
+schránku, undo a redo, labely, spektrogram, loop, meter, export WAV a
+MP3, zoom a nastavenia. Samostatné testy jadra a CLI
+(\texttt{test\_audio\_workflow.py}) sú spúšťané cez \texttt{unittest} a
+neboli v tejto kontrole znovu spustené.
+
+Podľa \texttt{VERIFICATION.md} boli okrem testov kontrolované aj
+spustenie aplikácie v offscreen režime a \texttt{ruff} a
+\texttt{mypy\ -\/-strict} nad \texttt{src/audamix\_frontend}.
+
+Testy efektov kontrolujú konkrétne vlastnosti. Normalizácia dosiahne cieľovú špičku a odstráni jednosmernú zložku. Invert a Reverse sa dajú vrátiť späť. Shelving filtre menia iba zvolené pásmo. Kompresor zasahuje len do hlasných častí a limiter nikdy neprekročí nastavený strop. Brána potlačí šum a ponechá signál. Ozvena pridá klesajúce opakovania a modulačné efekty ani skreslenie nerozbijú výstup. Každý efekt navyše prejde kontrolou tvaru a konečnosti vzoriek na mono aj stereo signáli a parametre mimo rozsahu sa odmietnu.
+
+Prehrávanie cez systémový výstup bolo overené počúvaním autora: prehrávanie výberu aj celej stopy funguje.
+
+\subsubsection{4.3 Čo nie je overené}\label{ux10do-nie-je-overenuxe9}
+
+\begin{itemize}
+\tightlist
+\item
+  Voliteľné AI modely: DeepFilterNet a VoiceFixer nie sú v aktuálnom
+  prostredí nainštalované a ich výsledky sa neoverovali počúvaním.
+\item
+  Dlhé nahrávky a veľké súbory: nie je zmeraný čas ani pamäťová
+  náročnosť.
+\end{itemize}
+
+\subsection{5. Zhodnotenie aktuálnej
+verzie}\label{zhodnotenie-aktuuxe1lnej-verzie}
+
+\subsubsection{5.1 Dosiahnuté výsledky}\label{dosiahnutuxe9-vuxfdsledky}
+
+Audamix dokáže načítať a uložiť bežné audio formáty, upraviť označený
+úsek viacerými klasickými efektmi a vrátiť každú zmenu späť. Výsledky sa
+dajú overiť testami a každá operácia vracia správu o úspechu alebo o
+chybe.
+
+\subsubsection{5.2 Obmedzenia}\label{obmedzenia}
+
+\begin{itemize}
+\tightlist
+\item
+  Pracuje iba s jednou stopou; viacstopová úprava a MIDI nie sú
+  implementované.
+\item
+  Nahrávanie zo vstupného zariadenia nie je implementované.
+\item
+  Efekty, ktoré menia dĺžku (zmena tempa alebo výšky tónu, časový
+  strih), nie sú implementované.
+\item
+  Peaking filter je rezonančný, nejde o plnohodnotný parametrický EQ s
+  nastaviteľným ziskom.
+\item
+  Klasické odšumenie bez profilu šumu je jednoduché a nie je náhradou za
+  produkčný odšumovač.
+\item
+  História undo je v pamäti a nie je obmedzená.
+\item
+  Labely sa neexportujú do súboru.
+\end{itemize}
+
+\subsubsection{5.3 Rozpracované AI
+efekty}\label{rozpracovanuxe9-ai-efekty}
+
+Pre rozšírenie AI časti je pripravená špecifikácia
+(\texttt{docs/AI\_EFFECTS\_SPEC.md}) a postup implementácie po fázach
+(\texttt{docs/AI\_EFFECTS\_PHASES.md}). Plánované sú: nastaviteľná sila
+odšumenia, potlačenie ozveny (dereverb), brána riadená detektorom reči
+(VAD), izolácia zdroja (napr. vokál alebo bicie) a rozšírenie šírky
+pásma. Tieto funkcie zatiaľ nie sú implementované a nie sú súčasťou
+overenia v tomto dokumente.
+
+\subsubsection{5.4 Záver}\label{zuxe1ver}
+
+Audamix je funkčný prototyp editora jednej audio stopy s overenými
+klasickými úpravami a bezpečným undo. Jeho hodnota je v jasne vymedzenej
+funkčnosti a v tom, že každá zmena je overiteľná testom. Neobsahuje
+viacstopovú prácu a voliteľné AI modely zatiaľ nie sú počúvaním overené.
+
+\subsubsection{5.5 Porovnanie s cieľom}
+
+Cieľ z oddielu 1.1 je splnený pre jednu stopu. Úsek sa dá označiť, upraviť efektom, vrátiť späť a uložiť. Každá operácia hlási úspech alebo chybu a pri chybe sa audio nemení. Najmenej splnená časť zostáva pri AI operáciách, ktoré sú voliteľné a zatiaľ nie sú overené počúvaním.
+
+\end{document}

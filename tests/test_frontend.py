@@ -240,7 +240,9 @@ def test_effect_applies_only_to_selection(tmp_path: Path) -> None:
     assert project.export_file(str(out))[0]
     data, rate = sf.read(out)
     loud = np.max(np.abs(data[: 5 * rate]))
-    quiet = np.max(np.abs(data[5 * rate: 10 * rate]))
+    # The first and last 10 ms of the selection fade between the original and the processed audio
+    # (no clicks at the edges), so measure the middle of the selection.
+    quiet = np.max(np.abs(data[5 * rate + 80: 10 * rate - 80]))
     assert abs(loud - 0.25) < 0.01 and abs(quiet - 0.025) < 0.005
     assert abs(np.max(np.abs(data[10 * rate:])) - 0.25) < 0.01
 
