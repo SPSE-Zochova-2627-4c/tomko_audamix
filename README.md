@@ -4,21 +4,19 @@ Audamix je jednoduchý desktopový editor lokálnych audio súborov. Hlavné okn
 
 ## Spustenie
 
-Linux (Python 3.11; `requirements.txt` obsahuje aj AI balíky a Torch, inštalácia je preto veľká; bez grafickej karty najprv nainštalujte menší CPU Torch podľa komentára v súbore):
+Linux a macOS: jeden skript vytvorí prostredie `.venv` (Python 3.11), nainštaluje všetky balíky vrátane AI, zdroje `sgmse` a checkpoint pre AI Dereverb (spolu niekoľko GB, tak chvíľu trvá). Dá sa spustiť opakovane, hotové kroky preskočí. Vyžaduje `python3.11` a `git`; bez grafickej karty NVIDIA sám nainštaluje menší CPU Torch. Voľba `--skip-checkpoint` vynechá stiahnutie 1,3 GB súboru.
 
 ```bash
-python3.11 -m venv .venv
-. .venv/bin/activate
-python -m pip install -r audamix/requirements.txt
-python audamix.py
+./install.sh
+.venv/bin/python audamix.py
 ```
 
-Windows (PowerShell):
+Windows (PowerShell) skript nemá; postup je ručný a bez AI efektov (základ aplikácie funguje aj tak):
 
 ```powershell
 py -3.11 -m venv .venv
 .\.venv\Scripts\Activate.ps1
-python -m pip install -r audamix\requirements.txt
+python -m pip install PySide6 soundfile numpy scipy
 python audamix.py
 ```
 
@@ -48,16 +46,9 @@ adresári. Aplikácia pracuje s jednou stopou; viacstopové úpravy (vrátane Mu
 
 Efekty v skupine **AI repair** (postranný panel, záložka Effects) používajú predtrénované modely spustené lokálne. Základná aplikácia funguje aj bez nich; bez balíkov AI efekt zlyhá s hláškou o inštalácii a audio sa nezmení.
 
-1. Používa sa **jedno prostredie `.venv`**, ale pre AI musí bežať na **Pythone 3.11**: balíky VoiceFixer a AudioSR vyžadujú numpy 1.26.4, ktorý nemá zostavenie pre Python 3.13 (pip by ho skúšal kompilovať a zlyhal by). Vytvorte ho a nainštalujte všetko z jedného súboru (základ, AI balíky aj vývojárske nástroje):
-
-   ```bash
-   python3.11 -m venv .venv
-   .venv/bin/pip install -r audamix/requirements.txt
-   .venv/bin/pip install voicefixer==0.1.3 audiosr==0.0.7 --no-deps   # declip a bandwidth; ich závislosti treba doinštalovať, pozri OMISSIONS.md
-   ```
-
-2. **AI Dereverb** potrebuje balík `sgmse`. Ten nie je úplný na PyPI, inštaluje sa z upstream zdrojov: `git clone https://github.com/sp-uhh/sgmse` a potom `.venv/bin/pip install --no-deps <cesta>`.
-3. Checkpoint SGMSE+ (EARS-Reverb) stiahnite podľa `OMISSIONS.md` a nastavte `AUDAMIX_DEREVERB_CKPT` na jeho cestu.
+1. Všetko potrebné nainštaluje `./install.sh` (pozri Spustenie). Používa sa **jedno prostredie `.venv` na Pythone 3.11**: balíky VoiceFixer a AudioSR vyžadujú numpy 1.26, ktorý nemá zostavenie pre Python 3.13. Skript robí tieto kroky, ak by ste ich chceli urobiť ručne: `pip install -r audamix/requirements.txt`, potom `pip install --no-deps voicefixer==0.1.3 audiosr==0.0.7` a ich závislosti (zoznam je v skripte), `git clone https://github.com/sp-uhh/sgmse` a `pip install --no-deps <cesta>`, nakoniec `gdown 1PunXuLbuyGkknQCn_y-RCV2dTZBhyE3V` do `~/.cache/audamix/models/sgmse_ears_reverb.ckpt` (alebo iná cesta v premennej `AUDAMIX_DEREVERB_CKPT`).
+2. Ostatné modely (denoise, speech gate, isolation, declip) sa stiahnu samy pri prvom použití, na čo treba internet. AudioSR (AI Bandwidth) sťahuje model s 6 GB a na tomto počítači sa ho nepodarilo dokončiť.
+3. Voliteľný program `ffmpeg` v PATH odomkne Custom export.
 4. Testy (príkazy v časti Testy nižšie): reálne testy modelov bežia, ak sú nainštalované balíky a checkpoint, inak sa preskočia; na CPU sú pomalé.
 5. AI efekty bežia na CPU, ak nie je GPU (CUDA), a sú vtedy pomalé (najmä AI Dereverb). V Settings nastavte **AI effects speed** na Fast. Bežiaci efekt zruší tlačidlo **Cancel** v stavovom riadku; zastaví sa po dokončení aktuálneho úseku (dlhé AI efekty sa spracúvajú po častiach), zvuk zostane nezmenený.
 
