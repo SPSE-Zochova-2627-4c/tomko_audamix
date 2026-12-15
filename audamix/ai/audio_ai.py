@@ -183,9 +183,14 @@ class AudioAI:
         fixer = self._load_voicefixer()
         sample_rate = int(audio.metadata.get("sample_rate", 44100))
         model_input = self._resample(channels, sample_rate, 44100)
-        restored = [fixer.restore_inmem(channel, cuda=self.device.type == "cuda") for channel in model_input]
+        # VoiceFixer returns each channel as (1, frames); flatten so the stack is (channels, frames).
+        restored = [np.asarray(fixer.restore_inmem(channel, cuda=self.device.type == "cuda"),
+                               dtype=np.float32).reshape(-1) for channel in model_input]
         output = self._resample(np.stack(restored, axis=0), 44100, sample_rate)
-        output = output[..., : channels.shape[-1]]
+        length = channels.shape[-1]
+        output = output[..., :length]
+        if output.shape[-1] < length:  # the model can return a few frames fewer than it was given
+            output = np.pad(output, ((0, 0), (0, length - output.shape[-1])))
         result = AudioData()
         result.samples = self._restore_shape(np.clip(output, -1.0, 1.0), mono)
         result.metadata = audio.metadata.copy()
@@ -295,13 +300,6 @@ class AudioAI:
             [chunked(channel.astype(np.float64), chunk, overlap, process) for channel in channels], axis=0
         )
         return self._restore_shape(result.astype(np.float32), mono)
-
-    def is_model_available(self, model_type: str) -> bool:
-        if model_type == "denoise":
-            return self._df_model is not None
-        if model_type == "declip":
-            return self._voicefixer is not None
-        return False
 
     def unload_models(self) -> None:
         self._df_model = None

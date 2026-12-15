@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 from PySide6.QtCore import QEventLoop, QSettings, QTimer
-from PySide6.QtWidgets import QApplication, QToolBar
+from PySide6.QtWidgets import QApplication
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -43,15 +43,12 @@ def main() -> None:
         first.commands["undo"].trigger()
         assert not first.commands["undo"].isEnabled()
         first.commands["light_theme"].trigger()
-        first.resize(980, 610)
-        transport_bar = first.findChild(QToolBar, "toolbar_transport")
-        assert transport_bar is not None
-        first.addToolBarBreak()
+        first.resize(1180, 700)
         first.close()
         second = MainWindow(settings=QSettings(settings_path, QSettings.Format.IniFormat))
         second.show()
         assert second.theme == "light"
-        assert second.size().width() == 980 and second.size().height() == 610
+        assert second.size().width() == 1180 and second.size().height() == 700
         shortcuts = [action.shortcut().toString() for action in second.commands.values()
                      if not action.shortcut().isEmpty()]
         assert len(shortcuts) == len(set(shortcuts))

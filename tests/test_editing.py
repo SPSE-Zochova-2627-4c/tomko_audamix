@@ -85,3 +85,17 @@ def test_smooth_join_removes_the_click_without_changing_length() -> None:
     stereo = editing.smooth_join(np.ones((100, 2)), 50, rate)
     assert stereo.shape == (100, 2) and stereo[50].tolist() == [0.0, 0.0]
     assert editing.smooth_join(np.ones(10), 0, rate).shape == (10,)  # edges of the track are fine
+
+
+@pytest.mark.parametrize("colour", ["white", "pink", "brown", "blue", "violet"])
+def test_noise_colours_keep_the_amplitude_and_tilt_the_spectrum(colour: str) -> None:
+    data = editing.generate("noise", 8000, 1, 2.0, amplitude=0.4, noise=colour)
+    assert len(data) == 16000 and 0.2 < np.max(np.abs(data)) <= 0.4 + 1e-9
+    power = np.abs(np.fft.rfft(data)) ** 2
+    low, high = power[50:500].mean(), power[5000:7500].mean()
+    bins = np.arange(len(power))
+    exponent = 2 * editing.NOISE_TYPES[colour]  # power follows frequency ** (2 * slope)
+    expected = (bins[50:500] ** exponent).mean() / (bins[5000:7500] ** exponent).mean()
+    assert expected / 1.5 < low / high < expected * 1.5
+    with pytest.raises(ValueError):
+        editing.generate("noise", 8000, 1, 1.0, noise="green")

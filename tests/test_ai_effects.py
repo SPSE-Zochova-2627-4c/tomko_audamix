@@ -276,17 +276,16 @@ def test_denoise_failure_is_reported_and_the_track_is_unchanged(tmp_path: Path, 
     assert not project.can_undo()
 
 
-def test_ai_denoise_is_one_entry_in_the_ai_submenu(qtbot, tmp_path: Path) -> None:
+def test_ai_denoise_is_one_card(qtbot, tmp_path: Path) -> None:
     from PySide6.QtCore import QSettings
 
     from audamix_frontend.window import MainWindow
 
     window = MainWindow(settings=QSettings(str(tmp_path / "s.ini"), QSettings.Format.IniFormat))
     qtbot.addWidget(window)
-    effects_menu = next(a.menu() for a in window.menuBar().actions() if a.text() == "Effects")
-    ai_menu = next(a.menu() for a in effects_menu.actions() if a.text() == effects.AI_GROUP)
-    assert [a.objectName() for a in ai_menu.actions()].count("ai_denoise") == 1
-    assert "ai_denoise" not in [a.objectName() for a in effects_menu.actions()]
+    from audamix_frontend.sidebar import Card
+
+    assert [c.action.objectName() for c in window.findChildren(Card)].count("ai_denoise") == 1
 
 
 # --- Real model (runs only where the AI packages are installed) -----------------------------------
@@ -426,14 +425,38 @@ def test_real_dereverb_keeps_shape_and_is_finite() -> None:
     assert out.shape == x.shape and np.all(np.isfinite(out))
 
 
-def test_ai_declip_is_in_the_ai_submenu_only(qtbot, tmp_path: Path) -> None:
+def test_ai_declip_is_one_card(qtbot, tmp_path: Path) -> None:
     from PySide6.QtCore import QSettings
 
     from audamix_frontend.window import MainWindow
 
     window = MainWindow(settings=QSettings(str(tmp_path / "d.ini"), QSettings.Format.IniFormat))
     qtbot.addWidget(window)
-    effects_menu = next(a.menu() for a in window.menuBar().actions() if a.text() == "Effects")
-    ai_menu = next(a.menu() for a in effects_menu.actions() if a.text() == effects.AI_GROUP)
-    assert [a.objectName() for a in ai_menu.actions()].count("ai_declip") == 1
-    assert "ai_declip" not in [a.objectName() for a in effects_menu.actions()]
+    from audamix_frontend.sidebar import Card
+
+    assert [c.action.objectName() for c in window.findChildren(Card)].count("ai_declip") == 1
+
+
+# --- AI Declip: VoiceFixer returns (1, frames) per channel ---------------------------------------
+
+class FakeFixer:
+    def restore_inmem(self, wav: np.ndarray, cuda: bool = False) -> np.ndarray:
+        del cuda
+        return (wav * 0.5)[None, :-3]  # (1, frames), a few frames short like the real model
+
+
+@pytest.mark.parametrize("shape", [(4410,), (4410, 2)])
+def test_declip_keeps_the_input_shape(shape: tuple[int, ...]) -> None:
+    pytest.importorskip("torch")
+    from audamix.ai.audio_ai import AudioAI
+    from audamix.data.audio_data import AudioData
+
+    ai = AudioAI()
+    ai._voicefixer = FakeFixer()
+    audio = AudioData()
+    audio.samples = np.clip(np.random.default_rng(0).normal(0, 1, shape), -1, 1)
+    audio.metadata = {"sample_rate": 44100}
+    result, _ = ai.declip(audio)
+    assert result.samples is not None and result.samples.shape == shape
+    assert result.metadata["declipped"] is True
+    np.testing.assert_allclose(result.samples[:-3], audio.samples[:-3] * 0.5, atol=1e-6)

@@ -28,3 +28,8 @@ htmlcov/
 .vscode/
 .DS_Store
 Thumbs.db
+
+# Virtualenv archives and LibreOffice leftovers
+venv*.tar.xz
+.~lock.*
+*.pdf

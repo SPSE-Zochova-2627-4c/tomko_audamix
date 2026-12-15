@@ -30,7 +30,7 @@ def test_every_effect_keeps_shape_and_is_finite_on_mono_and_stereo() -> None:
             continue  # AI effects need the optional packages; tested in test_ai_effects.py
         for data in (mono, stereo):
             out = run(name, data)
-            assert out.shape == data.shape, name
+            assert spec.changes_length or out.shape == data.shape, name
             assert np.all(np.isfinite(out)), name
             assert np.array_equal(data, mono if data.ndim == 1 else stereo)  # input untouched
 
@@ -147,3 +147,27 @@ def test_parameter_validation_and_defaults() -> None:
     for spec in effects.SPECS.values():
         for p in spec.params:
             assert p.minimum <= p.default <= p.maximum, p.key
+
+
+def test_reverb_adds_a_tail_and_keeps_the_length() -> None:
+    rate = 8000
+    clicks = np.zeros(rate)
+    clicks[0] = 1.0
+    out = effects.reverb(clicks, rate, room=0.5, mix=0.5)
+    assert len(out) == len(clicks) and np.abs(out[rate // 4:]).max() > 1e-3
+    assert np.allclose(effects.reverb(clicks, rate, mix=0.0), clicks)
+    assert effects.reverb(np.zeros((rate, 2)), rate).shape == (rate, 2)
+
+
+def test_loudness_matches_the_bs1770_reference_and_normalizes() -> None:
+    rate = 48000
+    t = np.arange(rate * 3) / rate
+    sine = np.sin(2 * np.pi * 997 * t)
+    stereo = np.stack((sine, sine), axis=1)
+    assert effects.integrated_loudness(stereo, rate) == pytest.approx(0.0, abs=0.1)  # both full scale
+    assert effects.integrated_loudness(sine, rate) == pytest.approx(-3.01, abs=0.1)  # one channel
+    out = effects.apply_effect("loudness_normalize", 0.05 * stereo, rate, {"target_lufs": -23.0})
+    assert effects.integrated_loudness(out, rate) == pytest.approx(-23.0, abs=0.05)
+    assert not effects.apply_effect("loudness_normalize", np.zeros(rate), rate, {}).any()
+    short = effects.apply_effect("loudness_normalize", 0.1 * sine[:4000], rate, {"target_lufs": -20.0})
+    assert effects.integrated_loudness(short, rate) == pytest.approx(-20.0, abs=0.1)  # under one 400 ms block

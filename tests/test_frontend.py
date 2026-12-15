@@ -296,9 +296,9 @@ def test_spectrogram_levels_and_mp3_export(qtbot: QtBot, tmp_path: Path) -> None
     assert window.waveform._spectrogram is None
     levels = window.project.level_at(1.0)
     assert len(levels) == 1 and 0.2 < levels[0] <= 0.25
-    window.project.set_controls(True, False, 1.0, 0.0)
-    assert window.project.level_at(1.0) == (0.0,)
-    window.project.set_controls(False, False, 1.0, 0.0)
+    window.project.set_controls(0.0, 0.0)
+    assert window.project.level_at(1.0) == (0.0,)  # volume 0 is silent
+    window.project.set_controls(1.0, 0.0)
     ok, message = window.project.export_file(str(tmp_path / "out.mp3"))
     assert ok, message
     assert sf.info(tmp_path / "out.mp3").format == "MP3"
@@ -540,15 +540,15 @@ def test_delete_paste_and_silence_do_not_click(tmp_path: Path) -> None:
     assert worst_step() < limit
 
 
-def test_new_effects_are_menu_items_gated_on_a_loaded_track(qtbot: QtBot, tmp_path: Path) -> None:
+def test_new_effects_are_sidebar_cards_gated_on_a_loaded_track(qtbot: QtBot, tmp_path: Path) -> None:
     window = MainWindow(settings=QSettings(str(tmp_path / "e.ini"), QSettings.Format.IniFormat))
     qtbot.addWidget(window)
-    effects_menu = next(a.menu() for a in window.menuBar().actions() if a.text() == "Effects")
-    submenus = {a.text(): a.menu() for a in effects_menu.actions() if a.menu() is not None}
-    submenus.pop("Noise Reduction", None)  # a submenu of its own, not an effect group
-    assert set(submenus) == {spec.group for spec in effects.SPECS.values()}
-    in_menu = {a.objectName() for menu in submenus.values() for a in menu.actions()}
-    assert in_menu == set(effects.SPECS) | {"ai_declip"}  # AI Declip sits in the AI group too
+    from audamix_frontend.sidebar import Card, MenuCard
+
+    on_cards = [c.action.objectName() for c in window.findChildren(Card)]
+    on_cards += [action.objectName() for menu in window.findChildren(MenuCard) for _, action in menu.steps]
+    assert set(on_cards) >= set(effects.SPECS) | {"ai_declip"}  # AI Declip is not in SPECS
+    assert len(on_cards) == len(set(on_cards))  # nothing is offered twice
     assert all(not window.commands[name].isEnabled() for name in effects.SPECS)  # nothing loaded
     path = tmp_path / "voice.wav"
     make_audio(path)
@@ -595,3 +595,222 @@ def test_effect_action_runs_in_the_background_thread(qtbot: QtBot, tmp_path: Pat
     window.commands["reverse"].trigger()  # no parameters, so no dialog
     qtbot.waitUntil(lambda: window.commands["undo"].isEnabled(), timeout=5000)
     assert "reverse" in window.statusBar().currentMessage().lower()
+
+
+def test_settings_dialog_has_an_about_button(qtbot: QtBot) -> None:
+    from PySide6.QtWidgets import QPushButton
+
+    from audamix_frontend.dialogs import PreferencesDialog
+
+    dialog = PreferencesDialog("dark", "", "WAV")
+    qtbot.addWidget(dialog)
+    assert dialog.windowTitle() == "Settings"
+    assert dialog.findChild(QPushButton, "about") is not None
+
+
+def test_ai_speed_decides_the_quality_steps_and_is_not_remembered(qtbot: QtBot, tmp_path: Path) -> None:
+    settings = QSettings(str(tmp_path / "s.ini"), QSettings.Format.IniFormat)
+    settings.setValue("ai_speed", "Best")
+    window = MainWindow(settings=settings)
+    qtbot.addWidget(window)
+    spec = effects.SPECS["ai_dereverb"]
+    assert window._saved_values("ai_dereverb", spec)["steps"] == 30.0
+    window._remember_values("ai_dereverb", spec, {"strength": 80.0, "steps": 7.0})
+    assert settings.value("effects/ai_dereverb/strength") is not None
+    assert settings.value("effects/ai_dereverb/steps") is None  # the speed setting owns this value
+    window.ai_speed = "Fast"
+    assert window._saved_values("ai_dereverb", spec)["steps"] == 5.0
+
+
+def test_undo_limit_comes_from_settings_and_trims_history(qtbot: QtBot, tmp_path: Path) -> None:
+    settings = QSettings(str(tmp_path / "s.ini"), QSettings.Format.IniFormat)
+    settings.setValue("undo_steps", 10)
+    window = _window_with(qtbot, tmp_path, settings)
+    for _ in range(15):
+        assert window.project.apply_effect("gain", {"dB": 1.0})[0]
+    undone = 0
+    while window.project.undo():
+        undone += 1
+    assert undone == 10
+
+
+def test_last_folder_is_remembered(qtbot: QtBot, tmp_path: Path) -> None:
+    settings = QSettings(str(tmp_path / "s.ini"), QSettings.Format.IniFormat)
+    window = _window_with(qtbot, tmp_path, settings)
+    assert window.last_folder == str(tmp_path.resolve())
+    assert window._start_folder() == str(tmp_path.resolve())
+    window.last_folder = str(tmp_path / "gone")
+    assert window._start_folder() == ""  # a deleted folder falls back to the default
+    again = MainWindow(settings=settings)
+    qtbot.addWidget(again)
+    assert again.last_folder == str(tmp_path.resolve())
+
+
+def _window_with(qtbot: QtBot, tmp_path: Path, settings: QSettings) -> MainWindow:
+    window = MainWindow(settings=settings)
+    qtbot.addWidget(window)
+    make_audio(tmp_path / "voice.wav")
+    window.open_path(str(tmp_path / "voice.wav"))
+    return window
+
+
+def test_settings_dialog_saves_ai_speed_and_undo_steps(qtbot: QtBot, tmp_path: Path,
+                                                       monkeypatch: pytest.MonkeyPatch) -> None:
+    from audamix_frontend.dialogs import PreferencesDialog
+
+    def accept(self: PreferencesDialog) -> PreferencesDialog.DialogCode:
+        self.ai_speed.setCurrentText("Best")
+        self.undo_steps.setCurrentIndex(self.undo_steps.findData(50))
+        return PreferencesDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(PreferencesDialog, "exec", accept)
+    settings = QSettings(str(tmp_path / "s.ini"), QSettings.Format.IniFormat)
+    window = _window_with(qtbot, tmp_path, settings)
+    window.commands["preferences"].trigger()
+    assert (window.ai_speed, window.undo_steps) == ("Best", 50)
+    assert (settings.value("ai_speed"), int(str(settings.value("undo_steps")))) == ("Best", 50)
+    assert window.project._undo_limit == 50  # type: ignore[attr-defined]
+
+
+# --- export with tags and custom options ---------------------------------------------------------
+
+def _tagged_project(tmp_path: Path):  # type: ignore[no-untyped-def]
+    from audamix.data.audio_data import AudioData
+    from audamix_frontend.real_backend import AudioProject
+
+    source = AudioData()
+    source.samples = np.zeros((8000, 2))
+    source.metadata = {"sample_rate": 8000, "channels": 2, "tags": {"title": "Song", "license": "CC"}}
+    source.save(str(tmp_path / "in.flac"))
+    project = AudioProject()
+    assert project.open_file(str(tmp_path / "in.flac"))[0]
+    return project
+
+
+def test_tags_pass_through_an_edit_and_an_export(tmp_path: Path) -> None:
+    from audamix.data.audio_data import AudioData
+
+    project = _tagged_project(tmp_path)
+    assert project.tags() == {"title": "Song", "license": "CC"}
+    assert project.apply_effect("gain", {"dB": 3.0})[0]
+    assert project.export_file(str(tmp_path / "out.flac"))[0]
+    assert AudioData.load(str(tmp_path / "out.flac")).metadata["tags"] == {"title": "Song", "license": "CC"}
+
+
+def test_export_options_change_the_file_and_report_lost_tags(tmp_path: Path) -> None:
+    from audamix.data.audio_data import AudioData
+    from audamix_frontend.model import ExportOptions
+
+    project = _tagged_project(tmp_path)
+    options = ExportOptions(subtype="PCM_24", sample_rate=4000, channels=1,
+                            tags={"title": "New", "license": "CC", "artist": "Me"})
+    ok, message = project.export_file(str(tmp_path / "out.wav"), options)
+    assert ok and "license" in message  # WAV has no license tag
+    out = AudioData.load(str(tmp_path / "out.wav"))
+    meta = out.metadata
+    assert (meta["sample_rate"], meta["channels"], meta["subtype"]) == (4000, 1, "PCM_24")
+    assert out.metadata["tags"] == {"title": "New", "artist": "Me"}
+    assert project.tags()["title"] == "New"  # the next export starts from what was entered
+
+
+def test_export_dialog_follows_the_format(qtbot: QtBot, tmp_path: Path) -> None:
+    from audamix_frontend.export_dialog import ExportDialog
+
+    dialog = ExportDialog("song", str(tmp_path), "WAV", 44100, 2, {"title": "Song"})
+    qtbot.addWidget(dialog)
+    assert dialog.path() == str(tmp_path / "song-edited.wav")
+    dialog.format.setCurrentText("OGG/Opus")
+    dialog.encoding.setCurrentIndex(dialog.encoding.findData("OPUS"))
+    assert dialog.path().endswith("song-edited.opus")
+    assert [dialog.rate.itemData(i) for i in range(dialog.rate.count())] == [8000, 12000, 16000, 24000, 48000]
+    dialog.format.setCurrentText("AU")
+    assert not dialog.tag_button.isEnabled() and dialog.path().endswith(".au")
+    assert dialog.options().tags == {"title": "Song"}  # kept in memory even though AU cannot store it
+    dialog.path_edit.setText(str(tmp_path / "my.song"))
+    assert dialog.path() == str(tmp_path / "my.song.au")
+
+
+def test_metadata_editor_and_custom_export(qtbot: QtBot, tmp_path: Path) -> None:
+    import shutil
+
+    from audamix_frontend.export_dialog import CUSTOM, MetadataDialog
+    from audamix_frontend.export_dialog import ExportDialog as Dialog
+
+    editor = MetadataDialog({"title": "Song"}, frozenset({"title"}), "")
+    qtbot.addWidget(editor)
+    editor.edits["title"].setText("Changed")
+    assert editor.values()["title"] == "Changed" and not editor.edits["artist"].isEnabled()
+
+    dialog = Dialog("song", str(tmp_path), "WAV", 44100, 2, {})
+    qtbot.addWidget(dialog)
+    custom = dialog.format.model().item(dialog.format.findText(CUSTOM))  # type: ignore[attr-defined]
+    assert custom.isEnabled() == (shutil.which("ffmpeg") is not None)
+    if not custom.isEnabled():
+        return
+    dialog.format.setCurrentText(CUSTOM)
+    dialog.encoding.setCurrentIndex(dialog.encoding.findData("m4a-aac"))
+    dialog.bit_rate.setCurrentIndex(dialog.bit_rate.findData(192))
+    dialog.extra.setText('-metadata "mood=calm down"')
+    assert dialog.path().endswith("song-edited.m4a")
+    args = dialog.options().ffmpeg
+    assert args is not None and args[:4] == ("-vn", "-f", "ipod", "-c:a") and "192k" in args
+    assert args[-2:] == ("-metadata", "mood=calm down")
+
+
+def test_custom_export_writes_an_m4a_with_tags(tmp_path: Path) -> None:
+    import shutil
+    import subprocess
+
+    from audamix.data import ffmpeg_export
+    from audamix_frontend.model import ExportOptions
+
+    if shutil.which("ffmpeg") is None:
+        pytest.skip("FFmpeg is not installed")
+    project = _tagged_project(tmp_path)
+    args = ffmpeg_export.build_args("m4a-aac", 128)
+    options = ExportOptions(ffmpeg=args, tags={"title": "Hi", "tracknumber": "4"})
+    out = tmp_path / "out.m4a"
+    assert project.export_file(str(out), options)[0] and out.stat().st_size > 0
+    probe = ["ffprobe", "-v", "error", "-show_entries", "format_tags=title,track", "-of", "csv=p=0", str(out)]
+    shown = subprocess.run(probe, capture_output=True, text=True).stdout
+    assert shown.strip() == "Hi,4"
+    bad = ExportOptions(ffmpeg=("-f", "nonsense"))
+    assert not project.export_file(str(tmp_path / "bad.m4a"), bad)[0]
+    assert not (tmp_path / "bad.m4a").exists()
+
+
+@pytest.mark.parametrize(("kind", "shown"), [("silence", set()), ("noise", {"amplitude"}),
+                                              ("tone", {"frequency", "amplitude"})])
+def test_generate_dialogs_show_only_their_own_fields(qtbot: QtBot, kind: str, shown: set[str]) -> None:
+    from audamix_frontend.dialogs import GenerateDialog
+
+    dialog = GenerateDialog(kind)
+    qtbot.addWidget(dialog)
+    dialog.show()
+    assert dialog.duration.isVisible()
+    assert {name for name in ("frequency", "amplitude") if getattr(dialog, name).isVisible()} == shown
+    assert dialog.noise.isVisible() == (kind == "noise")
+
+
+def test_generate_noise_uses_the_chosen_type(tmp_path: Path) -> None:
+    from audamix_frontend.dialogs import GenerateDialog
+    from audamix_frontend.real_backend import AudioProject
+
+    dialog = GenerateDialog("noise")
+    dialog.noise.setCurrentText("Brown")
+    project = AudioProject()
+    assert project.edit("generate_noise", {**dialog.parameters(), "at": 0.0, "duration": 1.0})[0]
+    assert project.snapshot() is not None
+
+
+def test_open_and_save_buttons_swap_emphasis(qtbot: QtBot, tmp_path: Path) -> None:
+    window = MainWindow(settings=QSettings(str(tmp_path / "b.ini"), QSettings.Format.IniFormat))
+    qtbot.addWidget(window)
+    assert (window.open_button.objectName(), window.save_button.objectName()) == ("primary", "")
+    path = tmp_path / "voice.wav"
+    make_audio(path)
+    window.open_path(str(path))
+    assert (window.open_button.objectName(), window.save_button.objectName()) == ("", "primary")
+    window.project.close()
+    window._refresh()
+    assert window.open_button.objectName() == "primary"

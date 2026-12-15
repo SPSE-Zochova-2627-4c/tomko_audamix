@@ -11,14 +11,23 @@ from numpy.typing import NDArray
 from PySide6.QtCore import QObject, QUrl, Slot
 from PySide6.QtMultimedia import QAudioOutput, QMediaDevices, QMediaPlayer
 
-from audamix.data.audio_data import AudioData
+from audamix.ai.chunking import Cancelled, cancel
+from audamix.data import ffmpeg_export
+from audamix.data.audio_data import OUTPUT_FORMATS, TAG_SUPPORT, AudioData
 from audamix.dsp import editing, effects
 from audamix.dsp.signal_processor import STFT_SIZE, SignalProcessor
 
 from .dialogs import device_key
-from .model import Label, TrackSnapshot
+from .model import ExportOptions, Label, TrackSnapshot
 
 _State = tuple[AudioData, tuple[Label, ...]]
+
+
+class _Refused(Exception):
+    """An effect that cannot or should not run; the message is shown to the user as is."""
+
+# Every undo step keeps a full copy of the audio, so the history must be bounded.
+MAX_UNDO_STEPS = 20  # default; the Settings dialog can change it
 
 # What to do when an effect would go above full scale: limit the peaks of the processed part,
 # lower the whole track, or refuse.
@@ -51,6 +60,17 @@ def _remap_after_delete(labels: tuple[Label, ...], start: float, end: float) -> 
     return tuple(kept)
 
 
+def _remap_after_resize(labels: tuple[Label, ...], start: float, end: float,
+                        new_end: float) -> tuple[Label, ...]:
+    """Move labels when ``[start, end)`` becomes ``[start, new_end)``: inside ones scale, later ones shift."""
+    ratio, shift = (new_end - start) / (end - start), new_end - end
+
+    def move(value: float) -> float:
+        return value if value <= start else start + (value - start) * ratio if value < end else value + shift
+
+    return tuple(Label(move(item.start), move(item.end), item.text) for item in labels)
+
+
 def _remap_after_insert(labels: tuple[Label, ...], at: float, length: float) -> tuple[Label, ...]:
     return tuple(Label(item.start + length if item.start >= at else item.start,
                        item.end + length if item.end >= at else item.end, item.text) for item in labels)
@@ -63,15 +83,16 @@ class AudioProject:
         self._audio: AudioData | None = None
         self._source: Path | None = None
         self._history: list[_State] = []
+        self._undo_limit = MAX_UNDO_STEPS
         self._redo: list[_State] = []
         self._labels: tuple[Label, ...] = ()
         self._clipboard: tuple[NDArray[np.float64], int] | None = None
         self._spectrogram: tuple[int, tuple[NDArray[np.uint8], ...]] | None = None
         self._revision = 0
         self._snapshot: TrackSnapshot | None = None
-        self._controls = (False, False, 1.0, 0.0)
+        self._controls = (1.0, 0.0)
         self._preview_dir: tempfile.TemporaryDirectory[str] | None = None
-        self._preview_key: tuple[int, tuple[bool, bool, float, float]] | None = None
+        self._preview_key: tuple[int, tuple[float, float]] | None = None
         self._preview_file = ""
         self._noise: tuple[NDArray[np.float64], int] | None = None  # (samples, sample rate)
 
@@ -107,7 +128,7 @@ class AudioProject:
         self._history.clear()
         self._redo.clear()
         self._noise = None  # a noise profile belongs to the file it was taken from
-        self._controls = (False, False, 1.0, 0.0)
+        self._controls = (1.0, 0.0)
         return True, f"Opened {Path(path).name}"
 
     def _rebuild_snapshot(self) -> None:
@@ -144,7 +165,7 @@ class AudioProject:
         end = editing.to_index(parameters["end"], rate, frames)
         return (start, end) if end > start and (start, end) != (0, frames) else None
 
-    def _with_samples(self, samples: np.ndarray) -> AudioData:
+    def _with_samples(self, samples: NDArray[np.float64]) -> AudioData:
         assert self._audio is not None
         result = AudioData()
         result.samples = np.asarray(samples, dtype=np.float64)
@@ -153,9 +174,13 @@ class AudioProject:
         result.original_samples = self._audio.original_samples
         return result
 
+    def _remember(self, state: _State) -> None:
+        self._history.append(state)
+        del self._history[:-self._undo_limit]
+
     def _commit(self, audio: AudioData, labels: tuple[Label, ...] | None = None) -> None:
         assert self._audio is not None
-        self._history.append((self._audio, self._labels))
+        self._remember((self._audio, self._labels))
         self._redo.clear()
         self._audio = audio
         if labels is not None:
@@ -173,8 +198,11 @@ class AudioProject:
         assert audio.samples is not None
         rate = int(audio.metadata["sample_rate"])
         frames = audio.samples.shape[0]
+        cancel.clear()
         region = self._range(parameters)
         start, end = region if region is not None else (0, frames)
+        resize = name in effects.SPECS and effects.SPECS[name].changes_length
+        labels = None
         delay = float(parameters.get("delay", _default("echo", "delay")))
         if name == "echo" and round(delay * rate) >= end - start:
             return False, "Delay is longer than the selection; nothing to echo."
@@ -189,76 +217,127 @@ class AudioProject:
         try:
             with warnings.catch_warnings(record=True) as notices:
                 warnings.simplefilter("always")
-                processor = SignalProcessor(source, protect="keep")
-                if name == "gain":
-                    output = processor.adjust_volume(10 ** (parameters["dB"] / 20))
-                elif name in {"lowpass", "highpass", "bandpass"}:
-                    output = processor.apply_filter(
-                        name, parameters["Hz"], q_factor=float(parameters.get("q", 1.0)),
-                        order=int(parameters.get("order", 2)))
-                elif name == "classical_denoise":
-                    output = processor.classical_denoise()
-                elif name == "noise_reduce":
-                    if self._noise is None:
-                        return False, ("Take a noise profile first: select noise-only audio and "
-                                       "choose Effects → Get Noise Profile.")
-                    noise, noise_rate = self._noise
-                    if noise_rate != rate:
-                        return False, "The noise profile has another sample rate; take a new one."
-                    assert source.samples is not None
-                    if noise.shape[1:] != source.samples.shape[1:]:
-                        return False, "The noise profile has another channel count; take a new one."
-                    output = processor.classical_denoise(
-                        noise, reduction_db=float(parameters.get("reduction_db", 12.0)))
-                elif name in effects.SPECS:
-                    assert source.samples is not None
-                    output = processor.from_samples(
-                        effects.apply_effect(name, source.samples, rate, parameters))
-                elif name == "ai_declip":
-                    from audamix.ai.audio_ai import shared
-
-                    output, message = shared().declip(source)
-                    if not output.metadata.get("declipped", False):
-                        return False, message
-                else:
-                    return False, f"Unknown effect: {name}"
+                output = self._run_effect(name, parameters, source, rate)
                 assert output.samples is not None
-                wet = output.samples
-                if region is not None:
-                    # Keep only the selection: drop the context before it and after it.
-                    wet = wet[start - first : start - first + (end - start)]
-                    if wet.shape[0] != end - start:
-                        return False, f"{name} changed the length of the selection; nothing was applied."
-                    if name not in EDGE_BLEND_SKIP:
-                        wet = editing.blend_edges(audio.samples[start:end], wet, rate,
-                                                  fade_in=start > 0, fade_out=end < frames)
-                    result = audio.samples.copy()
-                    result[start:end] = wet
+                if resize:
+                    result, region, labels = self._place_resized(output.samples, start, end, rate)
+                    wet = result[region[0]:region[1]] if region is not None else result
                 else:
-                    result = np.array(wet, dtype=np.float64, copy=True)
-                peak = float(np.max(np.abs(result), initial=0.0))
-                if peak > 1.0:
-                    if clip_mode == "cancel":
-                        return False, f"{name} would go above full scale; nothing was applied."
-                    if clip_mode == "scale":
-                        result = result / peak
-                        notice = f"whole track lowered by {20 * np.log10(peak):.1f} dB"
-                    elif region is None:
-                        result = effects.limiter(result, rate, limit_db=CLIP_CEILING_DB)
-                        notice = "peaks limited"
-                    else:
-                        result[start:end] = effects.limiter(wet, rate, limit_db=CLIP_CEILING_DB)
-                        notice = "peaks limited"
+                    result, wet = self._place(name, audio.samples, output.samples, region, first, rate)
+                result, notice = self._handle_clipping(name, result, wet, region, rate, clip_mode)
                 final = self._with_samples(result)
+                if cancel.is_set():
+                    raise Cancelled
+        except Cancelled:
+            return False, "Cancelled."
+        except _Refused as refusal:
+            return False, str(refusal)
         except Exception as exc:
             return False, f"{name} failed: {exc}"
-        self._commit(final)
+        self._commit(final, labels)
         message = f"Applied {name.replace('_', ' ')}" + (" to selection" if region is not None else "")
         if notice:
             message += "; " + notice
         if notices:
             message += "; " + "; ".join(str(item.message) for item in notices)
         return True, message
+
+    def _run_effect(self, name: str, parameters: dict[str, float], source: AudioData,
+                    rate: int) -> AudioData:
+        """Run one effect on *source*; raises :class:`_Refused` when it cannot or should not run."""
+        processor = SignalProcessor(source, protect="keep")
+        if name == "gain":
+            return processor.adjust_volume(10 ** (parameters["dB"] / 20))
+        if name in {"lowpass", "highpass", "bandpass"}:
+            return processor.apply_filter(
+                name, parameters["Hz"], q_factor=float(parameters.get("q", 1.0)),
+                order=int(parameters.get("order", 2)))
+        if name == "classical_denoise":
+            return processor.classical_denoise()
+        if name == "noise_reduce":
+            if self._noise is None:
+                raise _Refused("Take a noise profile first: select noise-only audio and "
+                               "choose Effects → Get Noise Profile.")
+            noise, noise_rate = self._noise
+            if noise_rate != rate:
+                raise _Refused("The noise profile has another sample rate; take a new one.")
+            assert source.samples is not None
+            if noise.shape[1:] != source.samples.shape[1:]:
+                raise _Refused("The noise profile has another channel count; take a new one.")
+            return processor.classical_denoise(
+                noise, reduction_db=float(parameters.get("reduction_db", 12.0)))
+        if name in effects.SPECS:
+            assert source.samples is not None
+            result = effects.apply_effect(name, source.samples, rate, parameters)
+            if result.shape != source.samples.shape:  # Change Speed and Tempo: check the new length as is
+                processor = SignalProcessor(self._with_samples(result), protect="keep")
+            return processor.from_samples(result)
+        if name == "ai_declip":
+            from audamix.ai.audio_ai import shared
+
+            output, message = shared().declip(source)
+            if not output.metadata.get("declipped", False):
+                raise _Refused(message)
+            return output
+        raise _Refused(f"Unknown effect: {name}")
+
+    def _place_resized(self, wet: NDArray[np.float64], start: int, end: int,
+                       rate: int) -> tuple[NDArray[np.float64], tuple[int, int] | None, tuple[Label, ...]]:
+        """Put a longer or shorter result in place of ``[start, end)`` and move the labels with it."""
+        assert self._audio is not None and self._audio.samples is not None
+        original = self._audio.samples
+        whole = (start, end) == (0, original.shape[0])
+        new_end = start + wet.shape[0]
+        result = wet.copy() if whole else np.concatenate((original[:start], wet, original[end:]), axis=0)
+        labels = _remap_after_resize(self._labels, start / rate, end / rate, new_end / rate)
+        if whole:
+            return result, None, labels
+        for seam in (start, new_end):
+            result = editing.smooth_join(result, seam, rate)
+        return result, (start, new_end), labels
+
+    def cancel_effect(self) -> None:
+        """Ask the running AI effect to stop; it is dropped and the audio stays as it was."""
+        cancel.set()
+
+    @staticmethod
+    def _place(name: str, original: NDArray[np.float64], processed: NDArray[np.float64],
+               region: tuple[int, int] | None, first: int,
+               rate: int) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+        """Put the processed audio back: the whole track, or only the selection blended into the original.
+
+        Returns the new track and the processed part that went into it."""
+        if region is None:
+            return np.array(processed, dtype=np.float64, copy=True), processed
+        start, end = region
+        # Keep only the selection: drop the context before it and after it.
+        wet = processed[start - first : start - first + (end - start)]
+        if wet.shape[0] != end - start:
+            raise _Refused(f"{name} changed the length of the selection; nothing was applied.")
+        if name not in EDGE_BLEND_SKIP:
+            wet = editing.blend_edges(original[start:end], wet, rate,
+                                      fade_in=start > 0, fade_out=end < original.shape[0])
+        result = original.copy()
+        result[start:end] = wet
+        return result, wet
+
+    @staticmethod
+    def _handle_clipping(name: str, result: NDArray[np.float64], wet: NDArray[np.float64],
+                         region: tuple[int, int] | None, rate: int,
+                         clip_mode: str) -> tuple[NDArray[np.float64], str]:
+        """Apply the user's clip rule when the result goes above full scale."""
+        peak = float(np.max(np.abs(result), initial=0.0))
+        if peak <= 1.0:
+            return result, ""
+        if clip_mode == "cancel":
+            raise _Refused(f"{name} would go above full scale; nothing was applied.")
+        if clip_mode == "scale":
+            return result / peak, f"whole track lowered by {20 * np.log10(peak):.1f} dB"
+        if region is None:
+            return effects.limiter(result, rate, limit_db=CLIP_CEILING_DB), "peaks limited"
+        start, end = region
+        result[start:end] = effects.limiter(wet, rate, limit_db=CLIP_CEILING_DB)
+        return result, "peaks limited"
 
     def capture_noise_profile(self, parameters: dict[str, float]) -> tuple[bool, str]:
         """Remember the selected audio as the noise profile for Reduce Noise."""
@@ -293,7 +372,6 @@ class AudioProject:
         samples = self._audio.samples
         assert samples is not None
         rate = int(self._audio.metadata["sample_rate"])
-        channels = 1 if samples.ndim == 1 else samples.shape[1]
         frames = samples.shape[0]
         start = editing.to_index(parameters.get("start", 0.0), rate, frames)
         end = editing.to_index(parameters.get("end", 0.0), rate, frames)
@@ -335,31 +413,11 @@ class AudioProject:
                 result = editing.fade_range(samples, start, end, name.removeprefix("fade_"))
                 message = f"Applied {name.replace('_', ' ')}"
             elif name == "paste" or generator:
-                if generator:
-                    clip = editing.generate(
-                        name.removeprefix("generate_"), rate, channels, parameters["duration"],
-                        parameters.get("frequency", 440.0), parameters.get("amplitude", 0.5),
-                    )
-                    message = f"Generated {name.removeprefix('generate_')}"
-                else:
-                    if self._clipboard is None:
-                        return False, "Clipboard is empty."
-                    clip = editing.match_clip(self._clipboard[0], self._clipboard[1], rate, channels)
-                    message = f"Pasted {clip.shape[0] / rate:.2f} s"
-                at = start if has_selection else editing.to_index(parameters.get("at", 0.0), rate, frames)
-                base = samples
-                if has_selection and end - start < frames:
-                    base = editing.delete_range(samples, start, end)
-                    labels = _remap_after_delete(labels, start / rate, end / rate)
-                elif has_selection:
-                    base, at = samples[:0], 0
-                    labels = ()
-                result = editing.insert_clip(base, at, clip)
-                for seam in (at, at + clip.shape[0]):  # both ends of the inserted clip
-                    result = editing.smooth_join(result, seam, rate)
-                labels = _remap_after_insert(labels, at / rate, clip.shape[0] / rate)
+                result, labels, message = self._insert(name, parameters, samples, labels, (start, end), rate)
             else:
                 return False, f"Unknown edit: {name}"
+        except _Refused as refusal:
+            return False, str(refusal)
         except Exception as exc:
             if created:
                 self._audio = None
@@ -369,11 +427,44 @@ class AudioProject:
             # A generated track starts a new project; the empty placeholder is not an undo step.
             self._audio = output
             self._revision += 1
-            self._controls = (False, False, 1.0, 0.0)
+            self._controls = (1.0, 0.0)
             self._rebuild_snapshot()
         else:
             self._commit(output, labels)
         return True, message
+
+    def _insert(self, name: str, parameters: dict[str, float], samples: NDArray[np.float64],
+                labels: tuple[Label, ...], selection: tuple[int, int],
+                rate: int) -> tuple[NDArray[np.float64], tuple[Label, ...], str]:
+        """Paste the clipboard or insert a generated clip, replacing the selection if there is one."""
+        start, end = selection
+        frames = samples.shape[0]
+        channels = 1 if samples.ndim == 1 else samples.shape[1]
+        has_selection = end > start
+        if name.startswith("generate_"):
+            clip = editing.generate(
+                name.removeprefix("generate_"), rate, channels, parameters["duration"],
+                parameters.get("frequency", 440.0), parameters.get("amplitude", 0.5),
+                tuple(editing.NOISE_TYPES)[int(parameters.get("noise_type", 0))],
+            )
+            message = f"Generated {name.removeprefix('generate_')}"
+        else:
+            if self._clipboard is None:
+                raise _Refused("Clipboard is empty.")
+            clip = editing.match_clip(self._clipboard[0], self._clipboard[1], rate, channels)
+            message = f"Pasted {clip.shape[0] / rate:.2f} s"
+        at = start if has_selection else editing.to_index(parameters.get("at", 0.0), rate, frames)
+        base = samples
+        if has_selection and end - start < frames:
+            base = editing.delete_range(samples, start, end)
+            labels = _remap_after_delete(labels, start / rate, end / rate)
+        elif has_selection:
+            base, at = samples[:0], 0
+            labels = ()
+        result = editing.insert_clip(base, at, clip)
+        for seam in (at, at + clip.shape[0]):  # both ends of the inserted clip
+            result = editing.smooth_join(result, seam, rate)
+        return result, _remap_after_insert(labels, at / rate, clip.shape[0] / rate), message
 
     def add_label(self, start: float, end: float, text: str) -> None:
         if self._audio is None:
@@ -382,7 +473,7 @@ class AudioProject:
         start = max(0.0, min(duration, start))
         end = max(start, min(duration, end))
         previous = self._labels
-        self._history.append((self._audio, previous))
+        self._remember((self._audio, previous))
         self._redo.clear()
         self._labels = tuple(sorted((*previous, Label(start, end, text)), key=lambda item: item.start))
         self._rebuild_snapshot()
@@ -393,11 +484,23 @@ class AudioProject:
         kept = tuple(item for item in self._labels if not (item.end >= start and item.start <= end))
         removed = len(self._labels) - len(kept)
         if removed:
-            self._history.append((self._audio, self._labels))
+            self._remember((self._audio, self._labels))
             self._redo.clear()
             self._labels = kept
             self._rebuild_snapshot()
         return removed
+
+    def export_labels(self, path: str) -> tuple[bool, str]:
+        """Write the notes as tab-separated ``start end text`` lines, the format Audacity reads."""
+        if not self._labels:
+            return False, "There are no notes to export."
+        lines = [f"{item.start:.6f}\t{item.end:.6f}\t{item.text.replace(chr(9), ' ').replace(chr(10), ' ')}"
+                 for item in self._labels]
+        try:
+            Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
+        except OSError as exc:
+            return False, f"Export failed: {exc}"
+        return True, f"Exported {len(lines)} note(s) to {Path(path).name}"
 
     def analyze(self, start: float, end: float) -> tuple[bool, dict[str, float] | str]:
         if self._audio is None or self._audio.samples is None:
@@ -423,7 +526,7 @@ class AudioProject:
         return self._spectrogram[1]
 
     def level_at(self, seconds: float) -> tuple[float, ...]:
-        """Peak level per channel (after Mute/Gain/Pan) in a 50 ms window starting at *seconds*."""
+        """Peak level per channel (after Gain/Pan) in a 50 ms window starting at *seconds*."""
         if self._audio is None or self._audio.samples is None:
             return ()
         samples = self._audio.samples
@@ -432,8 +535,8 @@ class AudioProject:
         window = samples[a:a + max(1, rate // 20)]
         if not window.size:
             return (0.0,) * (1 if samples.ndim == 1 else samples.shape[1])
-        mute, _solo, gain, pan = self._controls
-        peaks = np.max(np.abs(window.reshape(window.shape[0], -1)), axis=0) * (0.0 if mute else gain)
+        gain, pan = self._controls
+        peaks = np.max(np.abs(window.reshape(window.shape[0], -1)), axis=0) * gain
         if peaks.size == 2:
             peaks = peaks * (min(1.0, 1.0 - pan), min(1.0, 1.0 + pan))
         return tuple(float(min(1.0, value)) for value in peaks)
@@ -450,7 +553,7 @@ class AudioProject:
     def redo(self) -> bool:
         if not self._redo or self._audio is None:
             return False
-        self._history.append((self._audio, self._labels))
+        self._remember((self._audio, self._labels))
         self._audio, self._labels = self._redo.pop()
         self._revision += 1
         self._rebuild_snapshot()
@@ -468,9 +571,9 @@ class AudioProject:
     def _render(self) -> AudioData:
         if self._audio is None or self._audio.samples is None:
             raise ValueError("No audio loaded")
-        mute, _solo, gain, pan = self._controls
+        gain, pan = self._controls
         samples = np.asarray(self._audio.samples, dtype=np.float64).copy()
-        samples *= 0.0 if mute else gain
+        samples *= gain
         if samples.ndim == 2 and samples.shape[1] == 2:
             samples[:, 0] *= min(1.0, 1.0 - pan)
             samples[:, 1] *= min(1.0, 1.0 + pan)
@@ -480,19 +583,43 @@ class AudioProject:
         result.metadata = self._audio.metadata.copy()
         return result
 
-    def export_file(self, path: str) -> tuple[bool, str]:
+    def tags(self) -> dict[str, str]:
+        return dict(self._audio.metadata.get("tags", {})) if self._audio is not None else {}
+
+    def export_file(self, path: str, options: ExportOptions | None = None) -> tuple[bool, str]:
         if self._audio is None:
             return False, "Open an audio file first."
         if self._source is not None and Path(path).resolve() == self._source:
             return False, "Choose an output path different from the source file."
+        options = options or ExportOptions()
+        message = f"Exported {Path(path).name}"
         try:
-            self._render().save(path)
+            audio = self._render()
+            assert audio.samples is not None
+            rate = int(audio.metadata["sample_rate"])
+            audio.samples = editing.convert_format(audio.samples, rate, options.sample_rate, options.channels)
+            audio.metadata["sample_rate"] = options.sample_rate or rate
+            audio.metadata["channels"] = 1 if audio.samples.ndim == 1 else audio.samples.shape[1]
+            tags = self.tags() if options.tags is None else {k: v for k, v in options.tags.items() if v}
+            if options.ffmpeg is not None:
+                ffmpeg_export.export(audio, path, options.ffmpeg, tags)
+            else:
+                audio.save(path, subtype=options.subtype, tags=tags)
+            self._audio.metadata["tags"] = tags  # the next export starts from what was entered
         except Exception as exc:
             return False, f"Export failed: {exc}"
-        return True, f"Exported {Path(path).name}"
+        format_name = OUTPUT_FORMATS.get(Path(path).suffix.lower(), ("",))[0]
+        lost = [key for key in tags if key not in TAG_SUPPORT.get(format_name, TAG_SUPPORT["FLAC"])]
+        if lost:
+            message += f"; this format does not store: {', '.join(lost)}"
+        return True, message
 
-    def set_controls(self, mute: bool, solo: bool, gain: float, pan: float) -> None:
-        controls = (mute, solo, gain, pan)
+    def set_undo_limit(self, steps: int) -> None:
+        self._undo_limit = max(1, steps)
+        del self._history[:-self._undo_limit]
+
+    def set_controls(self, gain: float, pan: float) -> None:
+        controls = (gain, pan)
         if controls != self._controls:
             self._controls = controls
             self._preview_key = None

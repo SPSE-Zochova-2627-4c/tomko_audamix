@@ -16,6 +16,17 @@ SUPPORTED_AUDIO_FILTER = "Audio (" + " ".join(f"*{suffix}" for suffix in SUPPORT
 
 
 @dataclass(frozen=True)
+class ExportOptions:
+    """What the export dialog asked for. ``None`` keeps the project's own value."""
+
+    subtype: str | None = None  # encoding, e.g. PCM_24 or VORBIS
+    sample_rate: int | None = None
+    channels: int | None = None
+    tags: dict[str, str] | None = None  # None keeps the tags the file was opened with
+    ffmpeg: tuple[str, ...] | None = None  # Custom export: FFmpeg output options instead of libsndfile
+
+
+@dataclass(frozen=True)
 class Label:
     start: float
     end: float
@@ -43,6 +54,8 @@ class ProjectModel(Protocol):
     def apply_effect(self, name: str, parameters: dict[str, float],
                      clip_mode: str = "limit") -> tuple[bool, str]: ...
 
+    def cancel_effect(self) -> None: ...
+
     def capture_noise_profile(self, parameters: dict[str, float]) -> tuple[bool, str]: ...
 
     def undo(self) -> bool: ...
@@ -61,17 +74,23 @@ class ProjectModel(Protocol):
 
     def remove_labels(self, start: float, end: float) -> int: ...
 
+    def export_labels(self, path: str) -> tuple[bool, str]: ...
+
     def analyze(self, start: float, end: float) -> tuple[bool, dict[str, float] | str]: ...
 
     def spectrogram(self) -> tuple[NDArray[np.uint8], ...] | None: ...
 
     def level_at(self, seconds: float) -> tuple[float, ...]: ...
 
-    def export_file(self, path: str) -> tuple[bool, str]: ...
+    def export_file(self, path: str, options: ExportOptions | None = None) -> tuple[bool, str]: ...
+
+    def tags(self) -> dict[str, str]: ...
 
     def close(self) -> None: ...
 
-    def set_controls(self, mute: bool, solo: bool, gain: float, pan: float) -> None: ...
+    def set_controls(self, gain: float, pan: float) -> None: ...
+
+    def set_undo_limit(self, steps: int) -> None: ...
 
     def preview_path(self) -> str: ...
 
@@ -101,7 +120,7 @@ class StubProject:
     def __init__(self) -> None:
         self._track: TrackSnapshot | None = None
         self._history: list[TrackSnapshot] = []
-        self.controls = (False, False, 1.0, 0.0)
+        self.controls = (1.0, 0.0)
 
     def snapshot(self) -> TrackSnapshot | None:
         return self._track
@@ -124,6 +143,9 @@ class StubProject:
     def capture_noise_profile(self, parameters: dict[str, float]) -> tuple[bool, str]:
         del parameters
         return True, "Demo only: noise profile recorded; audio was not analysed."
+
+    def cancel_effect(self) -> None:
+        """The demo applies effects instantly, so there is nothing to cancel."""
 
     def apply_effect(self, name: str, parameters: dict[str, float],
                      clip_mode: str = "limit") -> tuple[bool, str]:
@@ -166,6 +188,10 @@ class StubProject:
         del start, end
         return 0
 
+    def export_labels(self, path: str) -> tuple[bool, str]:
+        del path
+        return False, "Demo backend has no notes to export."
+
     def analyze(self, start: float, end: float) -> tuple[bool, dict[str, float] | str]:
         del start, end
         return False, "Demo backend has no audio to analyze."
@@ -177,16 +203,22 @@ class StubProject:
         del seconds
         return ()
 
-    def export_file(self, path: str) -> tuple[bool, str]:
-        del path
+    def tags(self) -> dict[str, str]:
+        return {}
+
+    def export_file(self, path: str, options: ExportOptions | None = None) -> tuple[bool, str]:
+        del path, options
         return False, "Export unavailable: connect an audio backend first. No file was written."
 
     def close(self) -> None:
         self._track = None
         self._history.clear()
 
-    def set_controls(self, mute: bool, solo: bool, gain: float, pan: float) -> None:
-        self.controls = (mute, solo, gain, pan)
+    def set_controls(self, gain: float, pan: float) -> None:
+        self.controls = (gain, pan)
+
+    def set_undo_limit(self, steps: int) -> None:
+        del steps  # the demo model keeps no undo history
 
     def preview_path(self) -> str:
         return ""

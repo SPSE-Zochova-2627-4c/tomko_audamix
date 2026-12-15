@@ -1,19 +1,20 @@
 # Vedome vynechané funkcie
 
-Implementované z pôvodného zoznamu: strih (Cut/Delete/Trim), Copy/Paste, Silence, Redo, loop, efekty iba na označenom úseku, Fade In/Out, Generate (tón, ticho, šum), Analyze (štatistiky), spektrogram, label track, playback meter, export MP3 a výber výstupného zariadenia, základné Preferences a 14 efektov ako v Audacity (Normalize, Compressor, Limiter, Noise Gate, Bass and Treble, Parametric EQ, Notch, Echo, Phaser, Wahwah, Tremolo, Distortion, Invert, Reverse).
+Implementované z pôvodného zoznamu: strih (Cut/Delete/Trim), Copy/Paste, Silence, Redo, loop, efekty iba na označenom úseku, Fade In/Out, Generate (tón, ticho, šum), Analyze (štatistiky), spektrogram, label track, playback meter, export MP3 a výber výstupného zariadenia, Settings (téma, výstupné zariadenie, formát exportu, rýchlosť AI efektov, počet krokov undo, About) a 15 efektov ako v Audacity (Normalize, Compressor, Limiter, Noise Gate, Bass and Treble, Parametric EQ, Notch, Echo, Phaser, Wahwah, Tremolo, Distortion, Invert, Reverse).
 
 | Funkcia | Dôvod |
 |---|---|
 | Viac stôp, MIDI | Dátový model GUI uchováva jednu audio stopu; MIDI nie je v `SPEC.md`. |
 | Nahrávanie, vstupné zariadenia a recording meter | Nahrávanie je v `SPEC.md` budúce rozšírenie; chýba capture vrstva. |
 | Envelope/draw nástroj | Nahradený Fade In/Out; voľné kreslenie obálky ani vzoriek nie je implementované. |
-| Efekty meniace dĺžku (Change Speed/Tempo/Pitch, Paulstretch, Truncate Silence, Repeat), Reverb, Click Removal | Efekty sa aplikujú na výber so zachovaním dĺžky; potrebovali by prepočet výberu a labelov. |
+| Paulstretch, Truncate Silence, Repeat | Zatiaľ nepridané; Change Speed, Tempo a Pitch už existujú (15. 12. 2026). |
 | Plugin manager, macros, scripting | Špecifikácia neobsahuje pluginový ani automatizačný systém. |
-| Cloud/sync, audio.com, rozsiahle Preferences | Projekt spracúva lokálne súbory; Preferences obsahujú iba tému, výstupné zariadenie a predvolený formát exportu. |
+| Cloud/sync, audio.com, rozsiahle nastavenia | Projekt spracúva lokálne súbory; Settings obsahujú iba tému, výstupné zariadenie, formát exportu, rýchlosť AI efektov, počet krokov undo a About. |
+| Mute, Solo, zbalenie stopy, nástroj Zoom a nástroj Výber, menu | Odstránené 15. 12. 2026: pri jednej stope nemali zmysel alebo boli po novom rozhraní nedostupné. Zoom ostáva cez ikony a Ctrl + koliesko. |
 
-Ďalšie hranice: labely sa neexportujú do súboru; stereo schránka sa pri vložení do mono stopy zmieša na mono; história undo/redo je v pamäti a nie je obmedzená.
+Ďalšie hranice: labely sa neexportujú do audio súboru (exportovať ich možno samostatne ako text); zrušenie AI efektu zastaví výpočet až po dokončení aktuálneho úseku; stereo schránka sa pri vložení do mono stopy zmieša na mono; história undo/redo je v pamäti a drží kópie audia; je obmedzená na nastavený počet krokov (predvolene 20), starší krok sa zahodí.
 
-AI denoise vyžaduje voliteľný DeepFilterNet; declip vyžaduje voliteľný VoiceFixer a jeho model. Bez nich príslušné akcie zlyhajú so správou a nenechajú zmenené audio.
+Custom export (M4A, WMA, AC-3 …) vyžaduje voliteľný program FFmpeg; bez neho je voľba vypnutá. AI denoise vyžaduje voliteľný DeepFilterNet; declip vyžaduje voliteľný VoiceFixer a jeho model. Bez nich príslušné akcie zlyhajú so správou a nenechajú zmenené audio.
 
 ## Licencie AI modelov (kontrola 1. 12. 2026)
 
@@ -99,6 +100,8 @@ Plánované použitie: súkromný, nekomerčný školský projekt. Váhy sa sťa
 - Či sa balíky dajú nainštalovať spolu do `.venv-ai`; to sa ukáže v kroku 0.2.
 
 ## Prostredie `.venv-ai` (1. 12. 2026)
+
+*Aktualizácia 15. 12. 2026: dnes existuje iba jedno prostredie `.venv` (Python 3.11, vrátane AI balíkov); názov `.venv-ai` v zázname nižšie je historický a pochádza z iného počítača.*
 
 Vytvorené podľa kroku 0.2 z `docs/AI_EFFECTS_PHASES.md`. Interpreter: Python 3.14.10 (jediný dostupný). Nainštalované verzie: torch 2.15.0, torchaudio 2.11.1, deepfilternet 0.5.6 (pripnutá), numpy 1.26.4, PySide6 6.12.1.
 

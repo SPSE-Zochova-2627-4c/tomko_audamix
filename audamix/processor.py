@@ -26,17 +26,6 @@ def _create_audio_ai():
     return shared()
 
 
-class ProcessingStep(Enum):
-    """Types of processing operations."""
-    VOLUME_ADJUST = 'volume_adjust'
-    FILTER_LOWPASS = 'filter_lowpass'
-    FILTER_HIGHPASS = 'filter_highpass'
-    FILTER_BANDPASS = 'filter_bandpass'
-    CLASSICAL_DENOISE = 'classical_denoise'
-    AI_DENOISE = 'ai_denoise'
-    AI_DECLIP = 'ai_declip'
-
-
 class ProcessingResult:
     """Result of a processing operation."""
     def __init__(
@@ -241,53 +230,6 @@ class AudioProcessor:
             return ProcessingResult(
                 success=False,
                 message=f"Filter application failed",
-                error=str(e)
-            )
-    
-    def denoise_classical(
-        self,
-        iterations: int = 3
-    ) -> ProcessingResult:
-        """
-        Apply classical noise reduction.
-        
-        Args:
-            iterations: Number of denoising iterations
-            
-        Returns:
-            ProcessingResult with denoised audio
-        """
-        if self._current_audio is None:
-            return ProcessingResult(
-                success=False,
-                message="No audio loaded",
-                error="Call load_audio() first"
-            )
-        
-        try:
-            processor = SignalProcessor(self._current_audio)
-            result_audio = processor.classical_denoise(iterations=iterations)
-            
-            self._undo_stack.append(self._current_audio)
-            self._current_audio = result_audio
-            self._history.append({
-                'step': self._step_count,
-                'type': 'classical_denoise',
-                'success': True,
-                'message': f"Classical denoise (iterations={iterations})"
-            })
-            self._step_count += 1
-            
-            return ProcessingResult(
-                success=True,
-                message="Classical noise reduction applied",
-                data=self._current_audio
-            )
-            
-        except Exception as e:
-            return ProcessingResult(
-                success=False,
-                message="Classical denoise failed",
                 error=str(e)
             )
     

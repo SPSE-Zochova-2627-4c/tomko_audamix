@@ -14,12 +14,12 @@ Design Rationale:
 import os
 import tempfile
 from pathlib import Path
-from typing import Dict, Optional, Union
+from typing import Any, Dict, Optional
 
 import numpy as np
 from soundfile import SoundFile
 
-AudioMetadata = Dict[str, Union[str, int, float]]
+AudioMetadata = Dict[str, Any]  # 'tags' holds the text tags: {'title': ..., 'artist': ...}
 
 # Formats exposed by the file dialogs and accepted by libsndfile in the
 # supported runtime. MP3 is included because current libsndfile builds expose
@@ -29,6 +29,16 @@ SUPPORTED_AUDIO_EXTENSIONS = (
     ".wav", ".wave", ".flac", ".ogg", ".oga", ".opus", ".aiff", ".aif",
     ".au", ".snd", ".caf", ".mp3",
 )
+
+# Text tags that libsndfile can store; the second table says which of them each format keeps
+# (checked by writing a file and reading it back; WAV has no license tag, AU has no tags at all).
+TAG_KEYS = ("title", "artist", "album", "genre", "date", "tracknumber", "comment", "copyright", "license")
+_ALL_TAGS = frozenset(TAG_KEYS)
+TAG_SUPPORT = {
+    "WAV": _ALL_TAGS - {"license"}, "FLAC": _ALL_TAGS, "OGG": _ALL_TAGS, "CAF": _ALL_TAGS,
+    "AIFF": frozenset({"title", "artist", "comment", "copyright"}), "AU": frozenset(),
+    "MP3": _ALL_TAGS - {"copyright", "license"},
+}
 
 OUTPUT_FORMATS = {
     ".wav": ("WAV", None), ".wave": ("WAV", None),
@@ -56,14 +66,12 @@ class AudioData:
         samples: numpy array of audio samples
         metadata: dict with sample_rate, channels, duration, filename, etc.
         original_samples: copy of original samples (for undo/redo)
-        current_operation: description of last applied operation
     """
     
     def __init__(self) -> None:
         self.samples: Optional[np.ndarray] = None
         self.metadata: AudioMetadata = {}
         self.original_samples: Optional[np.ndarray] = None
-        self.current_operation: Optional[str] = None
     
     @classmethod
     def load(cls, filepath: str, normalize: bool = False) -> 'AudioData':
@@ -117,6 +125,8 @@ class AudioData:
             
             # Get bit depth if available
             audio.metadata['dtype'] = str(audio.samples.dtype)
+            audio.metadata['tags'] = {key: value for key, value in sf.copy_metadata().items()
+                                      if key in TAG_KEYS and value}
             
             # Normalize only when the caller explicitly requests it.
             if normalize and audio.samples.size:
@@ -129,13 +139,17 @@ class AudioData:
             
         return audio
     
-    def save(self, filepath: str, format: Optional[str] = None) -> None:
+    def save(self, filepath: str, format: Optional[str] = None, subtype: Optional[str] = None,
+             tags: Optional[Dict[str, str]] = None) -> None:
         """
         Save audio samples to file.
         
         Args:
             filepath: Output file path
             format: Audio format (default inferred from extension)
+            subtype: Encoding such as PCM_24 or VORBIS (default depends on the format)
+            tags: Text tags to write; the tags the file was loaded with when omitted. Tags the
+                format cannot store are left out.
         """
         if self.samples is None:
             raise ValueError("No audio data to save")
@@ -152,7 +166,7 @@ class AudioData:
         suffix = os.path.splitext(filepath)[1].lower()
         mapped_format, mapped_subtype = OUTPUT_FORMATS.get(suffix, (None, None))
         output_format = format or mapped_format
-        output_subtype = None if format else mapped_subtype
+        output_subtype = subtype or (None if format else mapped_subtype)
         # Write beside the destination, then replace it only after encoding
         # completes. Keeping the suffix preserves format inference for codecs.
         destination = Path(filepath)
@@ -173,6 +187,10 @@ class AudioData:
                 format=output_format,
                 subtype=output_subtype,
             ) as sound_file:
+                kept = TAG_SUPPORT.get(sound_file.format, _ALL_TAGS)
+                for key, value in (self.metadata.get('tags', {}) if tags is None else tags).items():
+                    if key in kept and value:
+                        setattr(sound_file, key, str(value))
                 sound_file.write(self.samples)
             os.replace(temporary_path, destination)
         finally:
@@ -216,35 +234,6 @@ class AudioData:
         info['duration'] = self.get_duration()
         info['sample_format'] = self.metadata.get('dtype', 'unknown')
         return info
-    
-    def undo_last_operation(self) -> Optional['AudioData']:
-        """
-        Restore original samples, undoing last operation.
-        
-        Returns:
-            Self for method chaining, or None if no undo available
-        """
-        if self.original_samples is not None:
-            self.samples = self.original_samples.copy()
-            self.current_operation = None
-            return self
-        return None
-    
-    def apply_operation(self, operation: str, description: Optional[str] = None) -> 'AudioData':
-        """
-        Mark current operation for later undo.
-        
-        Args:
-            operation: Operation name (e.g., 'volume_increase', 'filter_apply')
-            description: Human-readable description
-            
-        Returns:
-            Self for method chaining
-        """
-        if self.samples is not None:
-            self.original_samples = self.samples.copy()
-        self.current_operation = f"{operation}: {description or ''}"
-        return self
 
 
 def load_audio(filepath: str, normalize: bool = False) -> AudioData:

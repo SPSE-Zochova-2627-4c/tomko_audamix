@@ -6,6 +6,7 @@ mono or ``(frames, channels)`` for multichannel audio and never modify the input
 
 from __future__ import annotations
 
+from fractions import Fraction
 from math import gcd
 
 import numpy as np
@@ -114,9 +115,13 @@ def match_clip(clip: np.ndarray, clip_rate: int, rate: int, channels: int) -> np
     return np.clip(result, -1.0, 1.0) if np.max(np.abs(result), initial=0.0) > 1.0 else result
 
 
+# Noise colours and the slope of their amplitude spectrum (power falls 3 dB per octave for pink).
+NOISE_TYPES = {"white": 0.0, "pink": -0.5, "brown": -1.0, "blue": 0.5, "violet": 1.0}
+
+
 def generate(kind: str, sample_rate: int, channels: int, duration: float,
-             frequency: float = 440.0, amplitude: float = 0.5) -> np.ndarray:
-    """Create a sine tone, silence, or white noise."""
+             frequency: float = 440.0, amplitude: float = 0.5, noise: str = "white") -> np.ndarray:
+    """Create a sine tone, silence, or noise of the colour ``noise`` (see ``NOISE_TYPES``)."""
     if kind not in {"tone", "silence", "noise"}:
         raise ValueError(f"Unknown generator: {kind}")
     if not np.isfinite(duration) or duration <= 0:
@@ -132,8 +137,16 @@ def generate(kind: str, sample_rate: int, channels: int, duration: float,
         if not np.isfinite(frequency) or not 0 < frequency < sample_rate / 2:
             raise ValueError(f"Frequency must be between 0 and {sample_rate / 2:g} Hz")
         data = amplitude * np.sin(2 * np.pi * frequency * np.arange(frames) / sample_rate)
-    else:
+    elif noise not in NOISE_TYPES:
+        raise ValueError(f"Unknown noise type: {noise}")
+    elif noise == "white":
         data = amplitude * np.random.default_rng().uniform(-1.0, 1.0, frames)
+    else:  # shape Gaussian noise in the frequency domain, then scale the peak to the amplitude
+        spectrum = np.fft.rfft(np.random.default_rng().standard_normal(frames))
+        frequencies = np.fft.rfftfreq(frames)
+        spectrum *= np.where(frequencies > 0, np.maximum(frequencies, 1e-12) ** NOISE_TYPES[noise], 0.0)
+        data = np.fft.irfft(spectrum, frames)
+        data *= amplitude / max(float(np.max(np.abs(data))), 1e-12)
     return data if channels == 1 else np.repeat(data[:, None], channels, axis=1)
 
 
@@ -196,3 +209,16 @@ def spectrogram_channels(samples: np.ndarray, sample_rate: int, **options: float
     if data.ndim == 1:
         return [spectrogram_image(data, sample_rate, **options)]
     return [spectrogram_image(data[:, channel], sample_rate, **options) for channel in range(data.shape[1])]
+
+
+def convert_format(samples: np.ndarray, rate: int, new_rate: int | None, channels: int | None) -> np.ndarray:
+    """Mix down to mono or duplicate to stereo, then resample; the result stays inside full scale."""
+    if channels == 1 and samples.ndim == 2:
+        samples = samples.mean(axis=1)
+    elif channels == 2 and samples.ndim == 1:
+        samples = np.stack((samples, samples), axis=1)
+    if new_rate and new_rate != rate:
+        ratio = Fraction(new_rate, rate)
+        resampled = signal.resample_poly(samples, ratio.numerator, ratio.denominator, axis=0)
+        samples = np.clip(resampled, -1.0, 1.0)
+    return samples

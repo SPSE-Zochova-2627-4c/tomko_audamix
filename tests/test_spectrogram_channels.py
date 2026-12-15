@@ -66,3 +66,28 @@ def test_window_draws_a_lane_per_channel(qtbot: QtBot, tmp_path: Path) -> None:
     assert window.waveform._lane_name(1, 2) == "Right"
     window.commands["spectrogram"].trigger()
     assert window.waveform._spectrogram is None
+
+
+def test_frequency_ticks_are_round_and_spaced() -> None:
+    from audamix_frontend.widgets import frequency_ticks
+
+    ticks = frequency_ticks(22050, 300)
+    assert ticks[0] == 0 and ticks[-1] <= 22050 and set(ticks) >= {0, 2500}
+    assert all(b - a == ticks[1] - ticks[0] for a, b in zip(ticks, ticks[1:], strict=False))
+    assert 22050 / (ticks[1] - ticks[0]) * 30 <= 300
+    assert frequency_ticks(22050, 5) == [0.0]
+
+
+def test_frequency_zoom_selector_limits_visible_range(qtbot: QtBot, tmp_path: Path) -> None:
+    window = MainWindow(settings=QSettings(str(tmp_path / "s.ini"), QSettings.Format.IniFormat))
+    qtbot.addWidget(window)
+    window.show()
+    stereo_file(tmp_path / "a.wav")
+    window.open_path(str(tmp_path / "a.wav"))
+    assert not window.freq_range.isVisible()
+    window.commands["spectrogram"].trigger()
+    assert window.freq_range.isVisible()
+    window.freq_range.setCurrentIndex(window.freq_range.findText("2 kHz"))
+    assert window.waveform.max_frequency == 2000.0
+    window.freq_range.setCurrentIndex(0)
+    assert window.waveform.max_frequency is None

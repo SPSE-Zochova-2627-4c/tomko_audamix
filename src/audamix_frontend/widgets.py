@@ -74,6 +74,14 @@ AXIS_WIDTH = 34  # left margin of the waveform that holds the +1/−1 labels
 EDGE_GRAB_PIXELS = 6
 
 
+def frequency_ticks(nyquist: float, height: float, min_gap: float = 30.0) -> list[float]:
+    """Round frequencies (Hz) from 0 up to *nyquist* that stay at least *min_gap* pixels apart."""
+    for step in (100, 200, 250, 500, 1000, 2000, 2500, 5000, 10000, 20000):
+        if nyquist / step * min_gap <= height:
+            return [step * i for i in range(int(nyquist // step) + 1)]
+    return [0.0]
+
+
 class TimelineRuler(QWidget):
     seek_requested = Signal(float)
 
@@ -171,9 +179,9 @@ class WaveformView(QWidget):
         self.track: TrackSnapshot | None = None
         self.selection = (0.0, 0.0)
         self.playhead: float | None = None  # playback position; ``None`` while stopped
-        self.tool = "selection"
         self._anchor: float | None = None  # fixed end of the selection being dragged
         self._spectrogram: list[QImage] | None = None  # one image per channel
+        self.max_frequency: float | None = None  # spectrogram zoom: show 0..this many Hz (None = all)
         self._spectrogram_data: tuple[NDArray[np.uint8], ...] | None = None
         self._cache = QPixmap()
         self._selection_color = color(self.theme, "selection")
@@ -200,6 +208,18 @@ class WaveformView(QWidget):
         else:
             self._spectrogram = [self._heat_image(channel) for channel in data]
 
+    def set_max_frequency(self, hertz: float | None) -> None:
+        if hertz != self.max_frequency:
+            self.max_frequency = hertz
+            self.rebuild()
+
+    def _visible_fraction(self) -> float:
+        """Share of the 0..Nyquist range that the spectrogram currently shows."""
+        assert self.track is not None
+        if self.max_frequency is None:
+            return 1.0
+        return min(1.0, self.max_frequency / (self.track.sample_rate / 2))
+
     @staticmethod
     def _heat_image(data: NDArray[np.uint8]) -> QImage:
         stride = (data.shape[1] + 3) & ~3  # QImage scanlines are 32-bit aligned
@@ -215,6 +235,27 @@ class WaveformView(QWidget):
         if lanes == 2:
             return ("Left", "Right")[lane]
         return f"Channel {lane + 1}"
+
+    def _draw_frequency_axis(self, painter: QPainter, top: float, lane_height: float,
+                             right: int) -> None:
+        """Hz/kHz labels in the left strip plus faint gridlines; the image is linear, 0 Hz at the bottom."""
+        assert self.track is not None
+        nyquist = self.track.sample_rate / 2 * self._visible_fraction()
+        painter.save()
+        font = painter.font()
+        font.setPointSizeF(8)
+        painter.setFont(font)
+        grid = color(self.theme, "text")
+        grid.setAlpha(40)
+        for hertz in frequency_ticks(nyquist, lane_height):
+            y = top + lane_height * (1 - hertz / nyquist)
+            painter.setPen(QPen(grid))
+            painter.drawLine(AXIS_WIDTH - 4, round(y), right, round(y))
+            painter.setPen(QPen(color(self.theme, "muted")))
+            label = f"{hertz / 1000:g}k" if hertz >= 1000 else f"{hertz:g}"
+            # Clamp so the top and bottom labels stay inside the lane instead of being clipped.
+            painter.drawText(2, round(max(top + 11, min(y + 4, top + lane_height - 3))), label)
+        painter.restore()
 
     def set_theme(self, theme: str) -> None:
         self.theme = theme
@@ -256,6 +297,7 @@ class WaveformView(QWidget):
                                  self.height(), empty_area)
             if self._spectrogram is not None and visible_end_x > ruler_width:
                 lane_height = self.height() / len(self._spectrogram)
+                shown = self._visible_fraction()
                 painter.setPen(QPen(color(self.theme, "border")))
                 for lane, image in enumerate(self._spectrogram):
                     top = lane_height * lane
@@ -265,12 +307,15 @@ class WaveformView(QWidget):
                     painter.drawImage(
                         QRectF(ruler_width, top, visible_end_x - ruler_width, lane_height),
                         image,
-                        QRectF(source_left, 0, source_width, image.height()),
+                        QRectF(source_left, image.height() * (1 - shown), source_width,
+                               image.height() * shown),
                     )
                     if lane:
                         painter.drawLine(0, round(top), self.width(), round(top))
-                    painter.setPen(QPen(color(self.theme, "center")))
-                    painter.drawText(4, round(top) + 14, self._lane_name(lane, len(self._spectrogram)))
+                    self._draw_frequency_axis(painter, top, lane_height, visible_end_x)
+                    painter.setPen(QPen(color(self.theme, "text")))
+                    painter.drawText(ruler_width + 6, round(top) + 14,
+                                     self._lane_name(lane, len(self._spectrogram)))
                     painter.setPen(QPen(color(self.theme, "border")))
                 painter.end()
                 self.update()
@@ -353,10 +398,6 @@ class WaveformView(QWidget):
         if self.track is None:
             return
         at = self._time_at_event(event)
-        if self.tool == "zoom":
-            factor = 0.5 if event.button() == Qt.MouseButton.RightButton else 2.0
-            self.zoom_requested.emit(factor, event.position().x() - AXIS_WIDTH)
-            return
         if event.button() != Qt.MouseButton.LeftButton:
             return
         start, end = self.selection
@@ -377,10 +418,9 @@ class WaveformView(QWidget):
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         if self._anchor is None:
-            near_edge = self.tool == "selection" and self._edge_at(event.position().x()) is not None
+            near_edge = self._edge_at(event.position().x()) is not None
             self.setCursor(Qt.CursorShape.SizeHorCursor if near_edge else Qt.CursorShape.IBeamCursor
-                           if self.tool == "selection" and self.track is not None
-                           else Qt.CursorShape.ArrowCursor)
+                           if self.track is not None else Qt.CursorShape.ArrowCursor)
             return
         x = event.position().x() - AXIS_WIDTH
         # Dragging past either side scrolls the view so the selection can keep growing.
@@ -397,8 +437,7 @@ class WaveformView(QWidget):
 
     def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         """Double-click selects the whole track, as double-clicking a clip does in Audacity."""
-        if self.track is not None and self.tool == "selection" \
-                and event.button() == Qt.MouseButton.LeftButton:
+        if self.track is not None and event.button() == Qt.MouseButton.LeftButton:
             self.selection_changed.emit(0.0, self.track.duration)
 
     def wheelEvent(self, event: QWheelEvent) -> None:  # noqa: N802

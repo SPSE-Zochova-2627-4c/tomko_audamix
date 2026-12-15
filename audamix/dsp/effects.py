@@ -1,4 +1,4 @@
-"""Audacity-style effects that keep the length of the audio unchanged.
+"""Audacity-style effects. Most keep the length of the audio; Change Speed and Tempo do not.
 
 Every effect is a pure function ``f(samples, sample_rate, **parameters) -> samples`` on arrays
 shaped ``(frames,)`` or ``(frames, channels)``. :data:`SPECS` describes each effect (title,
@@ -12,6 +12,7 @@ import math
 import warnings
 from collections.abc import Callable
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import Any
 
 import numpy as np
@@ -78,6 +79,7 @@ class EffectSpec:
     params: tuple[Param, ...]
     func: Callable[..., np.ndarray]
     note: str = ""  # shown in the dialog under the parameters
+    changes_length: bool = False  # the result is shorter or longer than the input
 
 
 def _as2d(samples: np.ndarray) -> tuple[np.ndarray, Callable[[np.ndarray], np.ndarray]]:
@@ -127,6 +129,42 @@ def normalize(samples: np.ndarray, rate: int, target_db: float = -1.0,
     if peak <= 1e-12:
         return restore(data)
     return restore(data * (_db(target_db) / peak))  # one gain for all channels keeps the balance
+
+
+def _k_weighted(data: np.ndarray, rate: int) -> np.ndarray:
+    """The two filters of ITU-R BS.1770: a high shelf for the head, then a 38 Hz high-pass."""
+    k = math.tan(math.pi * 1681.9744509555319 / rate)
+    q, vh = 0.7071752369554196, 10 ** (3.999843853973347 / 20)
+    vb, a0 = vh ** 0.4996667741545416, 1 + k / q + k * k
+    shelf = ([(vh + vb * k / q + k * k) / a0, 2 * (k * k - vh) / a0, (vh - vb * k / q + k * k) / a0],
+             [1.0, 2 * (k * k - 1) / a0, (1 - k / q + k * k) / a0])
+    k, q = math.tan(math.pi * 38.13547087602444 / rate), 0.5003270373238773
+    a0 = 1 + k / q + k * k
+    high_pass = ([1.0, -2.0, 1.0], [1.0, 2 * (k * k - 1) / a0, (1 - k / q + k * k) / a0])
+    return signal.lfilter(*high_pass, signal.lfilter(*shelf, data, axis=0), axis=0)
+
+
+def integrated_loudness(samples: np.ndarray, rate: int) -> float:
+    """Integrated loudness in LUFS (BS.1770 with the two gates); ``-inf`` for silence."""
+    data, _ = _as2d(samples)
+    block, hop = round(0.4 * rate), round(0.1 * rate)
+    weighted = _k_weighted(data, rate)
+    starts = range(0, max(1, weighted.shape[0] - block + 1), hop)  # a clip under 400 ms is one block
+    energy = np.array([np.mean(weighted[i:i + block] ** 2, axis=0).sum() for i in starts])
+    loud = lambda e: -0.691 + 10 * np.log10(np.maximum(e, 1e-12))  # noqa: E731
+    energy = energy[loud(energy) > -70]
+    if not energy.size:
+        return float("-inf")
+    energy = energy[loud(energy) > loud(energy.mean()) - 10]
+    return float(loud(energy.mean())) if energy.size else float("-inf")
+
+
+def loudness_normalize(samples: np.ndarray, rate: int, target_lufs: float = -16.0) -> np.ndarray:
+    """One gain that brings the integrated loudness to ``target_lufs`` (silence stays silent)."""
+    measured = integrated_loudness(samples, rate)
+    if not np.isfinite(measured):
+        return np.asarray(samples, dtype=np.float64).copy()
+    return np.asarray(samples, dtype=np.float64) * 10 ** ((target_lufs - measured) / 20)
 
 
 def compressor(samples: np.ndarray, rate: int, threshold_db: float = -18.0, ratio: float = 2.0,
@@ -222,6 +260,73 @@ def echo(samples: np.ndarray, rate: int, delay: float = 0.5, decay: float = 0.5)
         out[repeat * step:] += decay**repeat * data[:-repeat * step]
         repeat += 1
     return restore(out)
+
+
+def reverb(samples: np.ndarray, rate: int, room: float = 0.5, mix: float = 0.3) -> np.ndarray:
+    """Schroeder reverb: four parallel combs and two all-pass stages. The tail is cut at the end."""
+    data, restore = _as2d(samples)
+    scale = rate / 44100 * (0.6 + 0.8 * room)
+    feedback = 0.70 + 0.25 * room
+    wet = np.zeros_like(data, dtype=float)
+    for delay in (1116, 1188, 1277, 1356):
+        size = max(1, round(delay * scale))
+        a = np.zeros(size + 1)
+        a[0], a[-1] = 1.0, -feedback
+        wet += signal.lfilter([1.0], a, data, axis=0) / 4
+    for delay in (556, 441):
+        size = max(1, round(delay * rate / 44100))
+        b, a = np.zeros(size + 1), np.zeros(size + 1)
+        b[0], b[-1], a[0], a[-1] = -0.5, 1.0, 1.0, -0.5
+        wet = signal.lfilter(b, a, wet, axis=0)
+    return restore((1 - mix) * data + mix * wet)
+
+
+# --- speed and pitch --------------------------------------------------------------------------
+
+def _stretch(x: np.ndarray, factor: float) -> np.ndarray:
+    """Waveform-similarity time stretch (WSOLA) of a 1-D signal: ``factor`` 2 is twice as fast.
+
+    Short Hann grains are overlap-added at a fixed output hop; each grain is read from where the
+    audio best continues the previous one, so the pitch is kept and the amplitude stays level."""
+    size, hop, reach = 1024, 512, 256
+    length = round(len(x) / factor)
+    padded = np.pad(np.asarray(x, dtype=np.float64), (reach, size + reach))
+    window = signal.windows.hann(size, sym=False)
+    out = np.zeros(length + size)
+    previous = reach  # grain start in ``padded``
+    for number in range(-(-length // hop)):
+        target = reach + round(number * hop * factor)
+        if number:
+            ahead = padded[previous + hop:previous + hop + size]
+            wanted = padded[target - reach:target + reach + size]
+            scores = np.lib.stride_tricks.sliding_window_view(wanted, size) @ ahead
+            previous = target - reach + int(np.argmax(scores))
+        else:
+            previous = target
+        grain = padded[previous:previous + size]
+        out[number * hop:number * hop + size] += grain * window
+    return out[:length]
+
+
+def speed(samples: np.ndarray, rate: int, factor: float = 1.5) -> np.ndarray:
+    """Play faster or slower; the pitch moves with the speed, like a tape."""
+    data, restore = _as2d(samples)
+    ratio = Fraction(1 / factor).limit_denominator(1000)
+    return restore(signal.resample_poly(data, ratio.numerator, ratio.denominator, axis=0))
+
+
+def tempo(samples: np.ndarray, rate: int, factor: float = 1.25) -> np.ndarray:
+    """Make the audio faster or slower without changing its pitch."""
+    data, restore = _as2d(samples)
+    return restore(np.stack([_stretch(data[:, c], factor) for c in range(data.shape[1])], axis=1))
+
+
+def pitch(samples: np.ndarray, rate: int, semitones: float = 2.0) -> np.ndarray:
+    """Raise or lower the pitch by ``semitones``; the length is preserved."""
+    ratio = 2 ** (semitones / 12)
+    out = speed(tempo(samples, rate, 1 / ratio), rate, ratio)
+    frames = len(samples)
+    return out[:frames] if len(out) >= frames else np.pad(out, [(0, frames - len(out))] + [(0, 0)] * (out.ndim - 1))
 
 
 def _sweep(count: int, rate: int, rate_hz: float, depth: float) -> np.ndarray:
@@ -429,6 +534,11 @@ SPECS: dict[str, EffectSpec] = {
         Param("target_db", "Peak level", -1.0, -60.0, 0.0, 1, " dBFS", step=0.5),
         Param("remove_dc", "Remove DC offset", 1.0, 0.0, 1.0, kind="bool"),
     ), normalize),
+    "loudness_normalize": EffectSpec("Normalize Loudness", "Volume and Compression", (
+        Param("target_lufs", "Target loudness", -16.0, -40.0, -5.0, 1, " LUFS", step=0.5),
+    ), loudness_normalize, note="Measured over the whole selection (BS.1770). Common targets: -23 "
+                                "(broadcast), -16 (podcasts), -14 (streaming). Peaks above full scale "
+                                "follow your clipping choice."),
     "compressor": EffectSpec("Compressor", "Volume and Compression", (
         Param("threshold_db", "Threshold", -18.0, -60.0, 0.0, 1, " dB", step=0.5),
         Param("ratio", "Ratio", 2.0, 1.0, 20.0, 1, ":1"),
@@ -463,6 +573,21 @@ SPECS: dict[str, EffectSpec] = {
         Param("delay", "Delay", 0.5, 0.01, 5.0, 2, " s", step=0.05),
         Param("decay", "Decay", 0.5, 0.0, 0.95, 2, step=0.05),
     ), echo, note="Echo tails are cut at the end of the selection."),
+    "reverb": EffectSpec("Reverb", "Delay and Modulation", (
+        Param("room", "Room size", 0.5, 0.0, 1.0, 2, step=0.05),
+        Param("mix", "Wet amount", 0.3, 0.0, 1.0, 2, step=0.05),
+    ), reverb, note="The reverb tail is cut at the end of the selection."),
+    "speed": EffectSpec("Change Speed", "Speed and Pitch", (
+        Param("factor", "Speed", 1.5, 0.25, 4.0, 2, " ×", step=0.05),
+    ), speed, note="Pitch changes with the speed. The audio becomes shorter or longer.",
+        changes_length=True),
+    "tempo": EffectSpec("Change Tempo", "Speed and Pitch", (
+        Param("factor", "Tempo", 1.25, 0.5, 2.0, 2, " ×", step=0.05),
+    ), tempo, note="Pitch stays the same. The audio becomes shorter or longer; "
+                   "quality drops for large changes.", changes_length=True),
+    "pitch": EffectSpec("Change Pitch", "Speed and Pitch", (
+        Param("semitones", "Semitones", 2.0, -12.0, 12.0, 1, step=0.5),
+    ), pitch, note="Length stays the same; quality drops for large changes."),
     "phaser": EffectSpec("Phaser", "Delay and Modulation", (
         Param("stages", "Stages", 4.0, 2.0, 12.0, 0, kind="int", step=1.0),
         Param("rate_hz", "LFO rate", 0.4, 0.05, 10.0, 2, " Hz", step=0.1),
@@ -525,6 +650,6 @@ def apply_effect(name: str, samples: np.ndarray, rate: int, parameters: dict[str
             raise ValueError(f"{param.label} must be a whole number")
         values[param.key] = value
     result = spec.func(np.asarray(samples, dtype=np.float64), int(rate), **values)
-    if result.shape != np.asarray(samples).shape:
+    if not spec.changes_length and result.shape != np.asarray(samples).shape:
         raise ValueError(f"{spec.title} changed the length of the audio")
     return result

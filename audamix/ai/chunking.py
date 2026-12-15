@@ -6,9 +6,16 @@ the chunk length, so long selections are split; the cross-fade hides the seams.
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable
 
 import numpy as np
+
+cancel = threading.Event()  # set by the UI to stop a long AI effect between chunks
+
+
+class Cancelled(Exception):
+    """The user cancelled the running effect."""
 
 
 def chunked(x: np.ndarray, chunk: int, overlap: int,
@@ -24,11 +31,15 @@ def chunked(x: np.ndarray, chunk: int, overlap: int,
     data = np.asarray(x, dtype=np.float64)
     n = data.shape[0]
     if n <= chunk:
+        if cancel.is_set():
+            raise Cancelled
         return np.asarray(process(data), dtype=np.float64)
     out = np.zeros(n, dtype=np.float64)
     weight = np.zeros(n, dtype=np.float64)
     start = 0
     while True:
+        if cancel.is_set():
+            raise Cancelled
         end = min(n, start + chunk)
         segment = np.asarray(process(data[start:end]), dtype=np.float64)
         if segment.shape[0] != end - start:

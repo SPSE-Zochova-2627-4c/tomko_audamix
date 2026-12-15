@@ -335,11 +335,110 @@ def test_opening_another_file_clears_the_profile(tmp_path: Path) -> None:
     assert not ok and "noise profile" in message.lower()
 
 
-def test_noise_actions_share_a_noise_reduction_submenu(qtbot: QtBot, tmp_path: Path) -> None:
+def test_noise_actions_share_one_remove_hiss_card(qtbot: QtBot, tmp_path: Path) -> None:
     window = MainWindow(settings=QSettings(str(tmp_path / "m.ini"), QSettings.Format.IniFormat))
     qtbot.addWidget(window)
-    effects_menu = next(a.menu() for a in window.menuBar().actions() if a.text() == "Effects")
-    submenu = next(a.menu() for a in effects_menu.actions() if a.text() == "Noise Reduction")
-    assert [a.objectName() for a in submenu.actions()] == ["noise_profile", "noise_reduce"]
-    top_level = {a.objectName() for a in effects_menu.actions()}
-    assert "noise_profile" not in top_level and "noise_reduce" not in top_level
+    from audamix_frontend.sidebar import Card, MenuCard
+
+    card = window.findChild(MenuCard)
+    assert card is not None
+    assert [action.objectName() for _, action in card.steps] == ["noise_profile", "noise_reduce"]
+    on_cards = {c.action.objectName() for c in window.findChildren(Card)}
+    assert not on_cards & {"noise_profile", "noise_reduce"}
+
+
+def test_undo_history_is_capped(tmp_path: Path) -> None:
+    from audamix_frontend.real_backend import MAX_UNDO_STEPS
+
+    path = tmp_path / "a.wav"
+    sf.write(path, np.full(8000, 0.1), 8000)
+    project = AudioProject()
+    assert project.open_file(str(path))[0]
+    for _ in range(MAX_UNDO_STEPS + 5):
+        assert project.apply_effect("gain", {"dB": 1.0})[0]
+    undone = 0
+    while project.undo():
+        undone += 1
+    assert undone == MAX_UNDO_STEPS
+    assert project.redo() and project.can_undo()
+
+
+# --- speed, tempo, pitch and cancel ------------------------------------------------------------
+
+def _project_with_label(tmp_path: Path, seconds: float = 4.0):
+    path = tmp_path / "tone.wav"
+    rate = 8000
+    t = np.arange(round(rate * seconds)) / rate
+    sf.write(path, 0.5 * np.sin(2 * np.pi * 440 * t), rate)
+    project = AudioProject()
+    assert project.open_file(str(path))[0]
+    project.add_label(3.0, 3.5, "late")
+    return project
+
+
+def test_change_speed_shortens_the_track_and_moves_labels(tmp_path: Path) -> None:
+    project = _project_with_label(tmp_path)
+    assert project.apply_effect("speed", {"factor": 2.0})[0]
+    track = project.snapshot()
+    assert track is not None and abs(track.duration - 2.0) < 0.01
+    assert (track.labels[0].start, track.labels[0].end) == (1.5, 1.75)
+    assert project.undo() and abs(project.snapshot().duration - 4.0) < 0.01  # type: ignore[union-attr]
+
+
+def test_change_tempo_on_a_selection_moves_only_later_labels(tmp_path: Path) -> None:
+    project = _project_with_label(tmp_path)
+    ok, _ = project.apply_effect("tempo", {"factor": 2.0, "start": 0.0, "end": 2.0})
+    track = project.snapshot()
+    assert ok and track is not None and abs(track.duration - 3.0) < 0.01
+    assert abs(track.labels[0].start - 2.0) < 1e-6  # 3.0 s moved 1 s earlier
+
+
+def test_change_pitch_keeps_the_length(tmp_path: Path) -> None:
+    project = _project_with_label(tmp_path)
+    assert project.apply_effect("pitch", {"semitones": 12.0})[0]
+    assert project.snapshot().sample_count == 32000  # type: ignore[union-attr]
+
+
+def test_cancelled_effect_leaves_the_audio_alone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    project = _project_with_label(tmp_path)
+    before = project.snapshot()
+    original = effects.apply_effect
+
+    def cancel_while_running(*args, **kwargs):  # type: ignore[no-untyped-def]
+        project.cancel_effect()
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(effects, "apply_effect", cancel_while_running)
+    assert project.apply_effect("tempo", {"factor": 2.0}) == (False, "Cancelled.")
+    assert project.snapshot() == before
+
+
+def test_chunked_stops_when_cancelled() -> None:
+    from audamix.ai import chunking
+
+    chunking.cancel.set()
+    try:
+        with pytest.raises(chunking.Cancelled):
+            chunking.chunked(np.zeros(100), 10, 2, lambda part: part)
+    finally:
+        chunking.cancel.clear()
+
+
+def test_labels_export_as_audacity_text(tmp_path: Path) -> None:
+    project = _project_with_label(tmp_path)
+    assert project.export_labels(str(tmp_path / "notes.txt"))[0]
+    assert (tmp_path / "notes.txt").read_text() == "3.000000\t3.500000\tlate\n"
+    project.remove_labels(0.0, 4.0)
+    assert not project.export_labels(str(tmp_path / "empty.txt"))[0]
+    assert not (tmp_path / "empty.txt").exists()
+
+
+def test_both_normalize_effects_share_one_card(qtbot: QtBot, tmp_path: Path) -> None:
+    from audamix_frontend.sidebar import MenuCard
+
+    window = MainWindow(settings=QSettings(str(tmp_path / "n.ini"), QSettings.Format.IniFormat))
+    qtbot.addWidget(window)
+    cards = [card for card in window.findChildren(MenuCard)
+             if {action for _, action in card.steps} == {window.commands["normalize"],
+                                                          window.commands["loudness_normalize"]}]
+    assert len(cards) == 1

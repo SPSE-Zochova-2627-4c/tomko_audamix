@@ -13,10 +13,12 @@ from PySide6.QtWidgets import (
     QDialogButtonBox,
     QFormLayout,
     QLabel,
+    QMessageBox,
     QVBoxLayout,
     QWidget,
 )
 
+from audamix.dsp.editing import NOISE_TYPES
 from audamix.dsp.effects import EffectSpec, Param
 
 from .numbers import DecimalSpinBox
@@ -205,11 +207,20 @@ class GenerateDialog(QDialog):
         self.amplitude.setRange(-60, 0)
         self.amplitude.setValue(-6)
         self.amplitude.setSuffix(" dBFS")
+        self.setMinimumWidth(280)
+        self.noise = QComboBox(self)
+        self.noise.addItems([name.capitalize() for name in NOISE_TYPES])
+        self.noise.setToolTip("White: equal at all pitches. Pink: softer highs, like rain. "
+                              "Brown: deep rumble. Blue and violet: hissy highs.")
+        if kind == "noise":
+            form.addRow("Type", self.noise)
         if kind == "tone":
             form.addRow("Frequency", self.frequency)
         form.addRow("Duration", self.duration)
         if kind != "silence":
             form.addRow("Amplitude", self.amplitude)
+        for unused in (self.frequency, self.amplitude, self.noise):
+            unused.setVisible(form.indexOf(unused) >= 0)  # a spin box outside the form would float over it
         buttons = QDialogButtonBox(_OK_CANCEL)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
@@ -217,7 +228,7 @@ class GenerateDialog(QDialog):
 
     def parameters(self) -> dict[str, float]:
         return {"frequency": self.frequency.value(), "duration": self.duration.value(),
-                "amplitude": 10 ** (self.amplitude.value() / 20)}
+                "amplitude": 10 ** (self.amplitude.value() / 20), "noise_type": self.noise.currentIndex()}
 
 
 def format_statistics(stats: dict[str, float]) -> str:
@@ -235,13 +246,22 @@ def format_statistics(stats: dict[str, float]) -> str:
     )
 
 
-class PreferencesDialog(QDialog):
-    """Theme, output device and default export format."""
+# Quality steps per AI effect for each speed choice (more steps = better but slower, see VERIFICATION.md).
+AI_SPEEDS: dict[str, dict[str, float]] = {
+    "Fast": {"ai_dereverb": 5.0, "ai_bandwidth": 20.0},
+    "Balanced": {"ai_dereverb": 10.0, "ai_bandwidth": 50.0},
+    "Best": {"ai_dereverb": 30.0, "ai_bandwidth": 100.0},
+}
+UNDO_CHOICES = (10, 20, 50, 100)
 
-    def __init__(self, theme: str, device_id: str, export_format: str,
-                 parent: QWidget | None = None) -> None:
+
+class PreferencesDialog(QDialog):
+    """Theme, output device, default export format and the About box."""
+
+    def __init__(self, theme: str, device_id: str, export_format: str, ai_speed: str = "Fast",
+                 undo_steps: int = 20, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Preferences")
+        self.setWindowTitle("Settings")
         layout = QVBoxLayout(self)
         form = QFormLayout()
         layout.addLayout(form)
@@ -260,8 +280,30 @@ class PreferencesDialog(QDialog):
         self.export_format.addItems(EXPORT_FORMATS)
         self.export_format.setCurrentText(export_format if export_format in EXPORT_FORMATS else "WAV")
         form.addRow("Default export format", self.export_format)
+        self.ai_speed = QComboBox(self)
+        self.ai_speed.addItems(list(AI_SPEEDS))
+        self.ai_speed.setCurrentText(ai_speed if ai_speed in AI_SPEEDS else "Fast")
+        self.ai_speed.setToolTip("Fast is much quicker on a computer without a graphics card.")
+        form.addRow("AI effects speed", self.ai_speed)
+        self.undo_steps = QComboBox(self)
+        for count in UNDO_CHOICES:
+            self.undo_steps.addItem(str(count), count)
+        self.undo_steps.setCurrentIndex(max(0, self.undo_steps.findData(undo_steps)))
+        self.undo_steps.setToolTip("Each undo step keeps a copy of the audio, so long files use more memory.")
+        form.addRow("Undo steps", self.undo_steps)
         layout.addWidget(QLabel("Changes apply when you press OK.", self))
         buttons = QDialogButtonBox(_OK_CANCEL)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
+        about = buttons.addButton("About Audamix", QDialogButtonBox.ButtonRole.HelpRole)
+        about.setObjectName("about")
+        about.clicked.connect(self._about)
         layout.addWidget(buttons)
+
+    def _about(self) -> None:
+        QMessageBox.about(
+            self, "About Audamix",
+            "<h3>Audamix</h3><p>A simple desktop audio editor.</p>"
+            "<p>Opens and saves WAV, FLAC, OGG/Opus, AIFF, AU, CAF and MP3.<br>"
+            "Everything runs on your computer. The optional AI effects use local models "
+            "and never upload your audio.</p>")

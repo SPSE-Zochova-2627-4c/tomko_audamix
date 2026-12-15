@@ -130,20 +130,6 @@ class SignalProcessor:
         result = np.stack(outputs, axis=1)
         return self._result(result[:, 0] if self._samples.ndim == 1 else result)
 
-    def get_processing_info(self) -> dict:
-        return {
-            "sample_rate": self._sample_rate,
-            "num_samples": len(self._samples),
-            "channels": self.audio.metadata.get("channels", 1),
-            "dtype": str(self._samples.dtype),
-            "rms": float(np.sqrt(np.mean(self._samples ** 2))) if self._samples.size else 0.0,
-        }
-
-
-def apply_volume(audio: AudioData, factor: float) -> AudioData:
-    return SignalProcessor(audio).adjust_volume(factor)
-
-
 def apply_filter(audio: AudioData, filter_type: str, cutoff_freq: float, q_factor: float = 1.0) -> AudioData:
     return SignalProcessor(audio).apply_filter(filter_type, cutoff_freq, q_factor)
 
