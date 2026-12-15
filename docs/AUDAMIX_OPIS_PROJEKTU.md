@@ -39,7 +39,7 @@ Projekt je rozdelený na dve časti:
 | PySide6 (Qt Widgets, Qt Multimedia) | Okno, interakcia, prehrávanie náhľadu |
 | SoundFile (libsndfile) | Čítanie a zápis WAV, FLAC, OGG/Opus, AIFF, AU, CAF a MP3 |
 | NumPy, SciPy | Výpočty nad vzorkami, filtre, FFT, STFT |
-| PyTorch, DeepFilterNet, VoiceFixer | Voliteľné AI operácie (iba so `requirements-ai.txt`) |
+| PyTorch, DeepFilterNet, VoiceFixer | Voliteľné AI operácie (iba so `requirements.txt`) |
 | pytest, pytest-qt, ruff, mypy | Testovanie, kontrola štýlu a typov |
 
 Dôležitým návrhovým rozhodnutím je, že DSP a AI funkcie sú čisté: prijmú vzorky a vrátia nové, vstup nemenia. Aplikácia tak môže každú zmenu bezpečne vrátiť späť a náhľad zodpovedá exportu.
@@ -89,7 +89,7 @@ Projekt vznikal iteratívne v Pythone. Každý krok pridal jednu vrstvu a dal sa
 | 9. 10. 2026 | Predtrénované odšumenie | Voliteľný AI modul `AudioAI` s DeepFilterNet3 a klasické odšumenie v `SignalProcessor` |
 | 21. 10. 2026 | Qt prototyp rozhrania | Hlavné okno, priebeh, výber, dialógy a téma; rozhranie definované cez protokoly `ProjectModel` a `Transport` |
 | 21. 10. 2026 | Napojenie GUI na audio jadro | Adaptéry `real_backend.py` pripájajú okno na `AudioData`, `SignalProcessor` a Qt Multimedia; priame spustenie cez `audamix.py` |
-| 21. 10. 2026 | Voliteľné AI závislosti | Torch, DeepFilterNet a VoiceFixer sú v `requirements-ai.txt`, základná aplikácia ich nevyžaduje |
+| 21. 10. 2026 | Voliteľné AI závislosti | Torch, DeepFilterNet a VoiceFixer sú v `requirements.txt`, základná aplikácia ich nevyžaduje |
 | 13. 11. 2026 | Bezpečnosť súborov a čistenie | Zlepšenie práce so súbormi a čistenie projektu; export nesmie prepísať vstupný súbor |
 | 23. 11. 2026 | Efekty a strih | Modul `dsp/editing.py` (strih, Fade, Silence, generátory, štatistiky) a `dsp/effects.py` (14 efektov podľa Audacity s registrom `SPECS`) |
 | 2. 12. 2026 | AI efekty | Denoise, Dereverb, Speech Gate, Source Isolation a Bandwidth Extension (posledný nie je plne overený) |

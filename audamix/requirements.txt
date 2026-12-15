@@ -1,5 +1,26 @@
-# Base CLI, DSP and Qt frontend dependencies. AI models are optional.
+# Everything Audamix needs, including the optional local AI effects.
+# Use Python 3.11: VoiceFixer and AudioSR need numpy 1.26, which has no Python 3.13 build.
+# Without a graphics card install the smaller CPU build of torch first:
+#   pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
 PySide6>=6.5.0
 soundfile>=0.12.1
-numpy>=1.24.0
+numpy>=1.24.0,<2
 scipy>=1.10.0
+
+# AI effects
+torch>=2.0.0
+torchaudio>=2.0.0
+deepfilternet==0.5.6   # AI Denoise
+silero-vad==6.3        # Speech Gate (VAD)
+demucs==4.1.0          # AI Source Isolation (HTDemucs)
+gdown                  # downloads the SGMSE+ checkpoint (manual step, see README)
+
+# Installed by hand, not from this file (their pinned dependencies conflict with the packages above):
+#   pip install --no-deps voicefixer==0.1.3 audiosr==0.0.7      # AI Declip, AI Bandwidth
+#   AI Dereverb needs the sgmse package from upstream sources (see README, "Voliteľné AI efekty").
+
+# Development
+pytest
+pytest-qt
+ruff
+mypy

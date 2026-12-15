@@ -264,7 +264,7 @@ def test_denoise_keeps_shape_mono_and_stereo(fake_denoiser: FakeDenoiser) -> Non
 
 def test_denoise_without_the_package_raises_with_the_install_hint(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(sys.modules, "audamix.ai.audio_ai", None)  # makes the import fail
-    with pytest.raises(RuntimeError, match="requirements-ai.txt"):
+    with pytest.raises(RuntimeError, match="requirements.txt"):
         effects.apply_effect("ai_denoise", np.zeros(100), RATE, {"strength": 100.0})
 
 
@@ -393,7 +393,7 @@ def test_dereverb_steps_must_be_a_whole_number(fake_dereverb: FakeDereverb) -> N
 
 def test_dereverb_without_the_packages_raises_with_the_hint(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(sys.modules, "audamix.ai.dereverb", None)
-    with pytest.raises(RuntimeError, match="requirements-ai.txt"):
+    with pytest.raises(RuntimeError, match="requirements.txt"):
         effects.apply_effect("ai_dereverb", np.zeros(100), RATE, {"strength": 100.0})
 
 

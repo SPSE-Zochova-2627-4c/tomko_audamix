@@ -47,7 +47,7 @@ Plánované použitie: súkromný, nekomerčný školský projekt. Váhy sa sťa
 - Kód aj váhy: MIT alebo Apache-2.0 podľa výberu. PyPI uvádza len MIT.
 - Váhy: archívy v priečinku `models/` repozitára; balík na PyPI ich neobsahuje a sťahuje ich za behu (kam presne, stránky neuvádzajú).
 - Tréningové dáta: nepomenované. Vstup: 48 kHz (Audamix prevzorkuje).
-- Verzia: 0.5.6 (31. 8. 2023), už pripnutá v `audamix/requirements-ai.txt`. Odvtedy žiadne nové vydanie.
+- Verzia: 0.5.6 (31. 8. 2023), už pripnutá v `audamix/requirements.txt`. Odvtedy žiadne nové vydanie.
 - Citácia: Schröter a kol., „DeepFilterNet: Perceptually Motivated Real-Time Speech Enhancement“, INTERSPEECH 2023.
 - Zdroje: https://github.com/Rikorose/DeepFilterNet, https://pypi.org/project/deepfilternet/
 
@@ -106,7 +106,7 @@ Plánované použitie: súkromný, nekomerčný školský projekt. Váhy sa sťa
 Vytvorené podľa kroku 0.2 z `docs/AI_EFFECTS_PHASES.md`. Interpreter: Python 3.14.10 (jediný dostupný). Nainštalované verzie: torch 2.15.0, torchaudio 2.11.1, deepfilternet 0.5.6 (pripnutá), numpy 1.26.4, PySide6 6.12.1.
 
 - `torchaudio` 2.11 už neobsahuje modul `torchaudio.backend`, ktorý DeepFilterNet 0.5.6 importuje. Projekt to rieši kompatibilnou vrstvou `AudioAI._install_torchaudio_metadata_compat()`; DeepFilterNet sa tým načíta a funguje (overené: načítanie 0,7 s, 2-sekundový testovací signál prejde s rovnakým tvarom a konečnými hodnotami, pomer reálny čas ≈ 0,5 vrátane prvého behu).
-- Riziko: `requirements-ai.txt` nepinuje torch, takže pri novej inštalácii sa môže nainštalovať verzia, ktorá s DeepFilterNet nebude fungovať. Odporúčanie: po ďalšej kontrole pripnúť torch a torchaudio na kombináciu, s ktorou sa DeepFilterNet 0.5.6 oficiálne testoval.
+- Riziko: `requirements.txt` nepinuje torch, takže pri novej inštalácii sa môže nainštalovať verzia, ktorá s DeepFilterNet nebude fungovať. Odporúčanie: po ďalšej kontrole pripnúť torch a torchaudio na kombináciu, s ktorou sa DeepFilterNet 0.5.6 oficiálne testoval.
 - `.venv-ai` je nainštalovaný v editovateľnom režime (`pip install -e .`), rovnako ako `.venv`, aby balík `audamix_frontend` bol importovateľný.
 - Testy: v `.venv-ai` prejde celá sada (110 testov vrátane reálneho testu DeepFilterNet); v `.venv` 110 prejde a reálny test sa preskočí.
 

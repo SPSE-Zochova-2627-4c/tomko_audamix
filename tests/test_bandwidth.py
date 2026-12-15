@@ -148,7 +148,7 @@ def test_stereo_keeps_its_shape(fake_audiosr: FakeAudioSR) -> None:
 
 def test_missing_package_raises_only_when_a_model_is_needed(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(sys.modules, "audamix.ai.audio_ai", None)
-    with pytest.raises(RuntimeError, match="requirements-ai.txt"):
+    with pytest.raises(RuntimeError, match="requirements.txt"):
         effects.apply_effect("ai_bandwidth", low_passed(8000.0, 2.0), RATE, {})
     # Full-band audio needs no model, so it still works.
     out = effects.apply_effect("ai_bandwidth", white_noise(1.0), RATE, {})

@@ -116,7 +116,7 @@ def test_gate_parameters_are_validated(fake_vad: list[int]) -> None:
 
 def test_gate_without_the_package_raises_with_the_hint(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(sys.modules, "audamix.ai.vad", None)
-    with pytest.raises(RuntimeError, match="requirements-ai.txt"):
+    with pytest.raises(RuntimeError, match="requirements.txt"):
         effects.apply_effect("vad_gate", np.zeros(100), RATE, {})
 
 

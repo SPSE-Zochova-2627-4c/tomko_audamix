@@ -71,7 +71,7 @@ or 3 can be checked later, but before that phase starts.
 
 ```bash
 python -m venv .venv-ai
-.venv-ai/bin/pip install -r audamix/requirements-ai.txt pytest pytest-qt
+.venv-ai/bin/pip install -r audamix/requirements.txt pytest pytest-qt
 ```
 
 - Add `.venv-ai/` to `.gitignore` (only `.venv/` and `.venv-frontend/` are listed now).
@@ -199,7 +199,7 @@ leaves nothing in the cache, so the next run tries again.
    error (§2.6):
 
    ```python
-   AI_INSTALL_HINT = "pip install -r audamix/requirements-ai.txt"
+   AI_INSTALL_HINT = "pip install -r audamix/requirements.txt"
 
 
    def _audio_ai(title: str) -> Any:
@@ -345,7 +345,7 @@ Spec §3.1.
 - `strength=0`: output equals input exactly; the fake is never called.
 - `strength=100`: output equals the fake output within 1e-9. `strength=50` is the average.
 - Mono and stereo shapes, finiteness.
-- Without the fake and without Torch: `RuntimeError` containing `requirements-ai.txt`, and
+- Without the fake and without Torch: `RuntimeError` containing `requirements.txt`, and
   `AudioProject.apply_effect("ai_denoise", ...)` returns `False` with "ai_denoise failed:".
 - Menu: exactly one `ai_denoise` action, located in the "AI Restoration" submenu.
 - With `.venv-ai` and `pytest.importorskip("df")`: real model on a 1 s noise clip keeps the
@@ -370,7 +370,7 @@ Spec §3.2.
 2. **`effects.py`**: `ai_dereverb(samples, rate, strength=100.0)`, same shape as `ai_denoise`.
    Notice: "Dereverb completed with pretrained <model>; result is an estimate". Spec entry with
    `note="Designed for speech; the result is an estimate."`.
-3. **`audamix/requirements-ai.txt`**: add the package, pinned to the version from step 0.1.
+3. **`audamix/requirements.txt`**: add the package, pinned to the version from step 0.1.
 
 **Tests:** the same set as 1B with a fake `dereverb_samples`, plus a real-model test under
 `importorskip` that checks shape and length on 2 s of audio.
@@ -510,7 +510,7 @@ box, returns the index, restores the default, and accepts a remembered index;
 2. **`effects.py`**: `ai_isolate(samples, rate, source=0.0)` calls it with `int(source)`. The
    notice is "Isolation (<label>) completed with pretrained <model>; result is an estimate".
    Register it with the `choice` parameter, group `AI_GROUP`, and the note from §3.4.
-3. **`audamix/requirements-ai.txt`**: add the package, pinned.
+3. **`audamix/requirements.txt`**: add the package, pinned.
 
 **Tests:** a fake separator returning four different stems: the output differs for each
 `source`; mono in gives mono out; the shape and length are kept; without Torch, the

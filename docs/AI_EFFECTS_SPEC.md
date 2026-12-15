@@ -123,7 +123,7 @@ output = (1 - s) * input + s * model_output,   s = strength / 100
 ### 2.6 Errors, status and honesty
 
 - A missing model or dependency raises `RuntimeError` with an installation hint, for example
-  "AI Dereverb needs the optional AI packages: pip install -r audamix/requirements-ai.txt".
+  "AI Dereverb needs the optional AI packages: pip install -r audamix/requirements.txt".
   The effect never returns the audio unchanged in that case. `real_backend.apply_effect`
   shows the error as `"<name> failed: <reason>"` and the track is not changed.
 - Status text from an AI function is sent with
@@ -294,7 +294,7 @@ results in `VERIFICATION.md`.
 ## 5. Documentation updates with the implementation
 
 - `README.md`: the AI Restoration submenu and the optional packages.
-- `audamix/requirements-ai.txt`: each new model's package, pinned after verification.
+- `audamix/requirements.txt`: each new model's package, pinned after verification.
 - `OMISSIONS.md`: model licenses, decisions taken during implementation, and models left out.
 - `VERIFICATION.md`: acceptance results, real-time factors, and listening checks.
 - `docs/ARCHITECTURE.md`: `audamix/ai/model_cache.py`, `audamix/ai/vad.py`,

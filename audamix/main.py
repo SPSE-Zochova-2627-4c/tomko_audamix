@@ -31,7 +31,7 @@ def command_process(filepath: str, output: str | None = None, *, denoise: bool =
             from audamix.ai.audio_ai import AudioAI
         except ImportError as exc:
             raise RuntimeError(
-                "AI dependencies are missing. Install audamix/requirements-ai.txt."
+                "AI dependencies are missing. Install audamix/requirements.txt."
             ) from exc
     if denoise:
         audio, status = AudioAI().denoise(audio)

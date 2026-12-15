@@ -22,7 +22,7 @@ from scipy.ndimage import maximum_filter1d, minimum_filter1d, uniform_filter1d
 from audamix.dsp.bandwidth import detect_cutoff, replace_above
 
 AI_GROUP = "AI Restoration"
-AI_INSTALL_HINT = "pip install -r audamix/requirements-ai.txt"
+AI_INSTALL_HINT = "pip install -r audamix/requirements.txt"
 
 
 class EffectNotice(UserWarning):

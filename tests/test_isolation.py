@@ -74,7 +74,7 @@ def test_isolation_keeps_shape_for_mono_and_stereo(fake_separator: FakeSeparator
 
 def test_isolation_without_the_package_raises_with_the_hint(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(sys.modules, "audamix.ai.audio_ai", None)
-    with pytest.raises(RuntimeError, match="requirements-ai.txt"):
+    with pytest.raises(RuntimeError, match="requirements.txt"):
         effects.apply_effect("ai_isolate", np.zeros(100), RATE, {"source": 0.0})
 
 

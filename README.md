@@ -4,10 +4,10 @@ Audamix je jednoduchý desktopový editor lokálnych audio súborov. Hlavné okn
 
 ## Spustenie
 
-Linux (Python 3.11+):
+Linux (Python 3.11; `requirements.txt` obsahuje aj AI balíky a Torch, inštalácia je preto veľká; bez grafickej karty najprv nainštalujte menší CPU Torch podľa komentára v súbore):
 
 ```bash
-python3 -m venv .venv
+python3.11 -m venv .venv
 . .venv/bin/activate
 python -m pip install -r audamix/requirements.txt
 python audamix.py
@@ -22,7 +22,7 @@ python -m pip install -r audamix\requirements.txt
 python audamix.py
 ```
 
-Na macOS použite linuxové príkazy; Python môžete spustiť ako `python3`. Príkazy spúšťajte v priečinku, kde leží `audamix.py`. Pre AI odšumenie nainštalujte navyše `python -m pip install -r audamix/requirements-ai.txt`. DeepFilterNet na Windows s Pythonom 3.14 môže vyžadovať Rust/Cargo, preto je pre túto voliteľnú funkciu odporúčaný Python 3.11. AI declip potrebuje zvlášť nainštalovaný VoiceFixer a jeho model; ak chýba, rozhranie zobrazí chybu bez zmeny audia.
+Na macOS použite linuxové príkazy; Python môžete spustiť ako `python3`. Príkazy spúšťajte v priečinku, kde leží `audamix.py`. Pre AI odšumenie nainštalujte navyše `python -m pip install -r audamix/requirements.txt`. DeepFilterNet na Windows s Pythonom 3.14 môže vyžadovať Rust/Cargo, preto je pre túto voliteľnú funkciu odporúčaný Python 3.11. AI declip potrebuje zvlášť nainštalovaný VoiceFixer a jeho model; ak chýba, rozhranie zobrazí chybu bez zmeny audia.
 
 ## Použitie
 
@@ -48,11 +48,11 @@ adresári. Aplikácia pracuje s jednou stopou; viacstopové úpravy (vrátane Mu
 
 Efekty v skupine **AI repair** (postranný panel, záložka Effects) používajú predtrénované modely spustené lokálne. Základná aplikácia funguje aj bez nich; bez balíkov AI efekt zlyhá s hláškou o inštalácii a audio sa nezmení.
 
-1. Používa sa **jedno prostredie `.venv`**, ale pre AI musí bežať na **Pythone 3.11**: balíky VoiceFixer a AudioSR vyžadujú numpy 1.26.4, ktorý nemá zostavenie pre Python 3.13 (pip by ho skúšal kompilovať a zlyhal by). Vytvorte ho a nainštalujte základ, AI aj vývojárske nástroje:
+1. Používa sa **jedno prostredie `.venv`**, ale pre AI musí bežať na **Pythone 3.11**: balíky VoiceFixer a AudioSR vyžadujú numpy 1.26.4, ktorý nemá zostavenie pre Python 3.13 (pip by ho skúšal kompilovať a zlyhal by). Vytvorte ho a nainštalujte všetko z jedného súboru (základ, AI balíky aj vývojárske nástroje):
 
    ```bash
    python3.11 -m venv .venv
-   .venv/bin/pip install -r audamix/requirements-ai.txt pytest pytest-qt ruff mypy
+   .venv/bin/pip install -r audamix/requirements.txt
    .venv/bin/pip install voicefixer==0.1.3 audiosr==0.0.7 --no-deps   # declip a bandwidth; ich závislosti treba doinštalovať, pozri OMISSIONS.md
    ```
 
