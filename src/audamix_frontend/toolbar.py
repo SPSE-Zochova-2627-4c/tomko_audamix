@@ -1,11 +1,13 @@
-"""Icon toolbar (Audacity-style groups). Icons are vector-drawn, so they need no image files."""
+"""Icon toolbar (Audacity-style groups). Its icons are drawn in code; effect icons are SVG files."""
 
 from __future__ import annotations
 
+from importlib.resources import files
 from typing import Any
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPen, QPixmap, QPolygonF
+from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QPushButton, QWidget
 
 from .theme import color
@@ -76,6 +78,12 @@ def _render(name: str, tint: QColor, size: int = 22) -> QPixmap:
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     painter.scale(size * scale / 24, size * scale / 24)
+    if name not in SHAPES and name not in MIRRORED:
+        svg = files("audamix_frontend").joinpath(f"resources/effects/{name}.svg").read_text(encoding="utf-8")
+        QSvgRenderer(svg.replace("currentColor", tint.name()).encode()).render(painter, QRectF(0, 0, 24, 24))
+        painter.end()
+        pixmap.setDevicePixelRatio(scale)
+        return pixmap
     pen = QPen(tint, 2)
     pen.setCapStyle(Qt.PenCapStyle.RoundCap)
     pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
@@ -90,14 +98,14 @@ def _render(name: str, tint: QColor, size: int = 22) -> QPixmap:
     return pixmap
 
 
-def make_icon(name: str, theme: str) -> QIcon:
+def make_icon(name: str, theme: str, size: int = 22) -> QIcon:
     icon = QIcon()
     white = QColor("#ffffff")
     solid = name == "play"  # sits on the gradient button, so it is white in every theme
     normal = white if solid else color(theme, "text")
-    icon.addPixmap(_render(name, normal), QIcon.Mode.Normal, QIcon.State.Off)
-    icon.addPixmap(_render(name, white), QIcon.Mode.Normal, QIcon.State.On)
-    icon.addPixmap(_render(name, color(theme, "muted")), QIcon.Mode.Disabled)
+    icon.addPixmap(_render(name, normal, size), QIcon.Mode.Normal, QIcon.State.Off)
+    icon.addPixmap(_render(name, white, size), QIcon.Mode.Normal, QIcon.State.On)
+    icon.addPixmap(_render(name, color(theme, "muted"), size), QIcon.Mode.Disabled)
     return icon
 
 

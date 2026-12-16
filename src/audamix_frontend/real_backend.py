@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import tempfile
 import warnings
+from contextlib import nullcontext
 from pathlib import Path
 
 import numpy as np
@@ -11,7 +12,7 @@ from numpy.typing import NDArray
 from PySide6.QtCore import QObject, QUrl, Slot
 from PySide6.QtMultimedia import QAudioOutput, QMediaDevices, QMediaPlayer
 
-from audamix.ai.chunking import Cancelled, cancel
+from audamix.ai.chunking import Cancelled, cancel, interruptible
 from audamix.data import ffmpeg_export
 from audamix.data.audio_data import OUTPUT_FORMATS, TAG_SUPPORT, AudioData
 from audamix.dsp import editing, effects
@@ -217,7 +218,9 @@ class AudioProject:
         try:
             with warnings.catch_warnings(record=True) as notices:
                 warnings.simplefilter("always")
-                output = self._run_effect(name, parameters, source, rate)
+                ai = effects.is_ai_effect(name) or name == "ai_declip"
+                with interruptible() if ai else nullcontext():
+                    output = self._run_effect(name, parameters, source, rate)
                 assert output.samples is not None
                 if resize:
                     result, region, labels = self._place_resized(output.samples, start, end, rate)

@@ -37,7 +37,7 @@ QAction / myš / klávesnica → ProjectModel / Transport (protokoly)
 
 `window.py` vytvára `QMainWindow`, zdieľané `QAction` objekty (majú klávesové skratky, takže fungujú aj bez menu), dialógy a stavový riadok. Okno nemá menu. Rozloženie tvorí horný panel (Open, Save as new file, Settings), panel s ikonami a postranný panel s priebehom. Efekty spúšťa v `QThread` s indikátorom priebehu. Počas efektu blokuje konfliktné akcie a zatvorenie okna. `QSettings` ukladá geometriu a veľkosť okna, tému, výstupné zariadenie, formát exportu, rýchlosť AI efektov (`AI_SPEEDS` v `dialogs.py` určuje kroky AI Dereverb a Bandwidth), počet krokov undo, posledný priečinok a naposledy použité parametre efektov.
 
-`toolbar.py` skladá panel s ikonami zo skupín (prehrávanie, úpravy výberu, Undo/Redo, zoom). Ikony sa kreslia v kóde z jednoduchých tvarov v mriežke 24×24 (bez obrázkov), prefarbujú sa podľa témy a každé tlačidlo zrkadlí jeden `QAction`. `sidebar.py` vytvára záložky Effects a Add s kartami (`Card`, a `MenuCard` pre dvojkrokové „Remove hiss“); karty sa generujú zo `SPECS` a ich texty sú v slovníku `PLAIN`.
+`toolbar.py` skladá panel s ikonami zo skupín (prehrávanie, úpravy výberu, Undo/Redo, zoom). Ikony sa kreslia v kóde z jednoduchých tvarov v mriežke 24×24 (bez obrázkov), prefarbujú sa podľa témy a každé tlačidlo zrkadlí jeden `QAction`. `sidebar.py` vytvára záložky Effects a Add. Efekty sú tlačidlá iba s ikonou (`Card`, a `MenuCard` s ponukou pre „Remove hiss“ a „Normalize“); text sa zobrazí po prejdení myšou. Sekcie sa dajú zbaliť (`SectionToggle`); po spustení je otvorená iba „Quick fixes“. Ikony sú súbory SVG v `resources/effects/` pomenované podľa akcie, takže nový efekt v `SPECS` potrebuje aj svoj súbor. Záložka Add má textové karty (`TextCard`). Texty sú v slovníku `PLAIN`.
 
 `widgets.py` obsahuje `ViewState` na prevod času a pixelov, `TimelineRuler`, `WaveformView` a `SelectionBar`. Časová os prispôsobí hustotu značiek zoomu. Waveform a časová os vytvoria `QPixmap` pri zmene veľkosti, dát, témy či zoomu; bežný `paintEvent` kreslí cache, výber a playhead. Výber vzniká kliknutím/ťahaním. Koliesko posúva, Ctrl + koliesko približuje okolo kurzora. Stereo kanály sú zobrazené oddelene. Pri spektrograme `WaveformView` kreslí frekvenčnú os (`frequency_ticks` vyberie okrúhle hodnoty s odstupom aspoň 30 px) a `max_frequency` priblíži rozsah 0 až N Hz; spektrogram je lineárny.
 
@@ -73,7 +73,7 @@ Klik umiestni kurzor a zruší výber, ťahanie vyberá v oboch smeroch, okraje 
 
 `tests/test_audio_workflow.py` overuje jadro a CLI. `tests/test_frontend.py` testuje GUI, zoom, QSettings, reálny gain, undo, export a nastavenia. Ostatné súbory pokrývajú efekty, strih, spektrogram, AI efekty (s falošnými modelmi aj s reálnymi, ak sú nainštalované). `tests/manual_frontend_smoke.py` spúšťa offscreen GUI s platným WAV. Aktuálne príkazy a výsledky sú v `VERIFICATION.md`.
 
-Skutočné prehrávanie cez systémové zariadenie nie je v headless prostredí overené. GUI spracúva iba jednu stopu. Spustený AI efekt zruší tlačidlo Cancel (`cancel_effect`, udalosť `audamix.ai.chunking.cancel`), zastaví sa až medzi úsekmi.
+Skutočné prehrávanie cez systémové zariadenie nie je v headless prostredí overené. GUI spracúva iba jednu stopu. Spustený AI efekt zruší tlačidlo Cancel (`cancel_effect`, udalosť `audamix.ai.chunking.cancel`), počas behu modelu ho zastaví hák pred každou vrstvou (`chunking.interruptible`), `Cancelled` je `BaseException`, aby ho knižnice nezachytili.
 
 ## AI efekty (skupina AI repair)
 

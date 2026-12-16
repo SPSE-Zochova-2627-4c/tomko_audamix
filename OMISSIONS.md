@@ -12,7 +12,7 @@ Implementované z pôvodného zoznamu: strih (Cut/Delete/Trim), Copy/Paste, Sile
 | Cloud/sync, audio.com, rozsiahle nastavenia | Projekt spracúva lokálne súbory; Settings obsahujú iba tému, výstupné zariadenie, formát exportu, rýchlosť AI efektov, počet krokov undo a About. |
 | Mute, Solo, zbalenie stopy, nástroj Zoom a nástroj Výber, menu | Odstránené 15. 12. 2026: pri jednej stope nemali zmysel alebo boli po novom rozhraní nedostupné. Zoom ostáva cez ikony a Ctrl + koliesko. |
 
-Ďalšie hranice: labely sa neexportujú do audio súboru (exportovať ich možno samostatne ako text); zrušenie AI efektu zastaví výpočet až po dokončení aktuálneho úseku; stereo schránka sa pri vložení do mono stopy zmieša na mono; história undo/redo je v pamäti a drží kópie audia; je obmedzená na nastavený počet krokov (predvolene 20), starší krok sa zahodí.
+Ďalšie hranice: labely sa neexportujú do audio súboru (exportovať ich možno samostatne ako text); zrušenie AI efektu sa počas načítavania modelu prejaví až po načítaní; stereo schránka sa pri vložení do mono stopy zmieša na mono; história undo/redo je v pamäti a drží kópie audia; je obmedzená na nastavený počet krokov (predvolene 20), starší krok sa zahodí.
 
 Custom export (M4A, WMA, AC-3 …) vyžaduje voliteľný program FFmpeg; bez neho je voľba vypnutá. AI denoise vyžaduje voliteľný DeepFilterNet; declip vyžaduje voliteľný VoiceFixer a jeho model. Bez nich príslušné akcie zlyhajú so správou a nenechajú zmenené audio.
 

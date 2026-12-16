@@ -7,15 +7,38 @@ the chunk length, so long selections are split; the cross-fade hides the seams.
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 
 import numpy as np
 
-cancel = threading.Event()  # set by the UI to stop a long AI effect between chunks
+cancel = threading.Event()  # set by the UI to stop a long AI effect
 
 
-class Cancelled(Exception):
-    """The user cancelled the running effect."""
+class Cancelled(BaseException):
+    """The user cancelled the running effect.
+
+    Not an ``Exception``: the model libraries' own ``except Exception`` must not swallow it."""
+
+
+def check_cancel(*_: object) -> None:
+    if cancel.is_set():
+        raise Cancelled
+
+
+@contextmanager
+def interruptible() -> Iterator[None]:
+    """While active, Cancel also stops a Torch model between two of its layers, not only between chunks."""
+    try:
+        from torch.nn.modules.module import register_module_forward_pre_hook
+    except ImportError:
+        yield
+        return
+    handle = register_module_forward_pre_hook(check_cancel)
+    try:
+        yield
+    finally:
+        handle.remove()
 
 
 def chunked(x: np.ndarray, chunk: int, overlap: int,
@@ -31,15 +54,13 @@ def chunked(x: np.ndarray, chunk: int, overlap: int,
     data = np.asarray(x, dtype=np.float64)
     n = data.shape[0]
     if n <= chunk:
-        if cancel.is_set():
-            raise Cancelled
+        check_cancel()
         return np.asarray(process(data), dtype=np.float64)
     out = np.zeros(n, dtype=np.float64)
     weight = np.zeros(n, dtype=np.float64)
     start = 0
     while True:
-        if cancel.is_set():
-            raise Cancelled
+        check_cancel()
         end = min(n, start + chunk)
         segment = np.asarray(process(data[start:end]), dtype=np.float64)
         if segment.shape[0] != end - start:

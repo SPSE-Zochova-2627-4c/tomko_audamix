@@ -1,11 +1,12 @@
-"""Plain-language task cards. Every card just mirrors one QAction of the main window."""
+"""Effect icons and plain-language task cards. Each one just mirrors QActions of the main window."""
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QButtonGroup,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QMenu,
@@ -17,6 +18,8 @@ from PySide6.QtWidgets import (
 )
 
 from audamix.dsp.effects import AI_GROUP, SPECS
+
+from .toolbar import make_icon
 
 # action name -> (everyday title, one-line hint)
 PLAIN: dict[str, tuple[str, str]] = {
@@ -36,9 +39,43 @@ PLAIN: dict[str, tuple[str, str]] = {
     "spectrogram": ("Show pitch picture", "Switch between wave and spectrogram"),
 }
 AI_HINT = "Runs on your computer, can be slow"
+COLUMNS = 4  # effect icons per row
 
 
-class Card(QPushButton):
+class EffectButton(QPushButton):
+    """Shows only an icon; its words are in the tooltip and the accessible name."""
+
+    def __init__(self, icon: str, theme: str, title: str, hint: str, extra: str = "") -> None:
+        super().__init__()
+        self.icon_name = icon
+        self.setObjectName("effect")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setIconSize(QSize(30, 30))
+        self.setFixedSize(60, 54)
+        self.setToolTip("\n".join(dict.fromkeys(line for line in (title, hint, extra) if line)))
+        self.setAccessibleName(title)
+        self.setAccessibleDescription(hint)
+        self.set_theme(theme)
+
+    def set_theme(self, theme: str) -> None:
+        self.setIcon(make_icon(self.icon_name, theme, 30))
+
+
+class Card(EffectButton):
+    """One effect."""
+
+    def __init__(self, action: QAction, theme: str, title: str, hint: str) -> None:
+        super().__init__(action.objectName(), theme, title, hint, action.text().rstrip("…"))
+        self.action = action
+        self.clicked.connect(action.trigger)
+        action.changed.connect(self._sync)
+        self._sync()
+
+    def _sync(self) -> None:
+        self.setEnabled(self.action.isEnabled())
+
+
+class TextCard(QPushButton):
     def __init__(self, action: QAction, title: str, hint: str = "") -> None:
         super().__init__()
         self.action = action
@@ -67,39 +104,25 @@ class Card(QPushButton):
             self.setChecked(self.action.isChecked())
 
 
-class MenuCard(QPushButton):
-    """A card that opens a small menu of related actions instead of triggering one."""
+class MenuCard(EffectButton):
+    """Opens a small menu of related actions instead of triggering one."""
 
-    def __init__(self, title: str, hint: str, steps: list[tuple[str, QAction]]) -> None:
-        super().__init__()
-        self.setObjectName("card")
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setMinimumHeight(56)
+    def __init__(self, icon: str, theme: str, title: str, hint: str,
+                 steps: list[tuple[str, QAction]]) -> None:
+        super().__init__(icon, theme, title, hint)
         self.steps = steps
-        self._menu = QMenu(self)
+        menu = QMenu(self)
         self._entries = []
         for text, action in steps:
-            entry = self._menu.addAction(text)
+            entry = menu.addAction(text)
             entry.triggered.connect(action.trigger)
             action.changed.connect(self._sync)
             self._entries.append(entry)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(14, 6, 14, 6)
-        layout.setSpacing(0)
-        head = QHBoxLayout()
-        for text, name in ((title, "cardTitle"), ("›", "cardTitle")):
-            label = QLabel(text)
-            label.setObjectName(name)
-            label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-            head.addWidget(label)
-            if name == "cardTitle" and text == title:
-                head.addStretch()
-        layout.addLayout(head)
-        sub = QLabel(hint)
-        sub.setObjectName("cardHint")
-        sub.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        layout.addWidget(sub)
-        self.clicked.connect(lambda: self._menu.exec(self.mapToGlobal(self.rect().bottomLeft())))
+        self.setMenu(menu)
+        arrow = QLabel("▾", self)
+        arrow.setObjectName("cardHint")
+        arrow.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        arrow.move(46, 34)
         self._sync()
 
     def _sync(self) -> None:
@@ -135,11 +158,42 @@ def _section(layout: QVBoxLayout, title: str) -> None:
     layout.addWidget(label)
 
 
-def _card(layout: QVBoxLayout, commands: dict[str, QAction], name: str,
-          title: str = "", hint: str = "") -> None:
-    plain = PLAIN.get(name, ("", ""))
-    layout.addWidget(Card(commands[name], title or plain[0] or commands[name].text().rstrip("…"),
-                          hint or plain[1]))
+def _card(layout: QVBoxLayout, commands: dict[str, QAction], name: str) -> None:
+    title, hint = PLAIN[name]
+    layout.addWidget(TextCard(commands[name], title, hint))
+
+
+class SectionToggle(QPushButton):
+    """A section heading that shows or hides the body under it."""
+
+    def __init__(self, title: str, body: QWidget, is_open: bool) -> None:
+        super().__init__()
+        self.title = title
+        self.body = body
+        self.setObjectName("sectionToggle")
+        self.setCheckable(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setAccessibleName(title)
+        self.toggled.connect(self._show_body)
+        self.setChecked(is_open)
+        self._show_body(is_open)
+
+    def _show_body(self, is_open: bool) -> None:
+        self.setText(f"{'▾' if is_open else '▸'}  {self.title.upper()}")
+        self.body.setVisible(is_open)
+
+
+def _effect_section(layout: QVBoxLayout, title: str, buttons: list[EffectButton],
+                    is_open: bool = False) -> None:
+    body = QWidget(layout.parentWidget())  # with a parent, showing it never opens a separate window
+    grid = QGridLayout(body)
+    grid.setContentsMargins(0, 0, 0, 0)
+    grid.setSpacing(6)
+    grid.setColumnStretch(COLUMNS, 1)  # spare width goes to the right, so all rows line up
+    for index, button in enumerate(buttons):
+        grid.addWidget(button, index // COLUMNS, index % COLUMNS)
+    layout.addWidget(SectionToggle(title, body, is_open))
+    layout.addWidget(body)
 
 
 def _page(build: object) -> QScrollArea:
@@ -156,33 +210,30 @@ def _page(build: object) -> QScrollArea:
     return area
 
 
-def build_sidebar(commands: dict[str, QAction]) -> QWidget:
+def build_sidebar(commands: dict[str, QAction], theme: str) -> tuple[QWidget, list[EffectButton]]:
+    def effect(name: str, ai: bool = False) -> EffectButton:
+        if name == "normalize":
+            return MenuCard(name, theme, "Normalize", "Match a peak or a loudness level",
+                            [("Peak level (dBFS)…", commands["normalize"]),
+                             ("Loudness (LUFS)…", commands["loudness_normalize"])])
+        title, hint = PLAIN[name] if name in PLAIN else (SPECS[name].title, "")
+        return Card(commands[name], theme, title, AI_HINT if ai else hint)
+
     def effects(layout: QVBoxLayout) -> None:
-        _section(layout, "Quick fixes")
-        for name in ("gain", "classical_denoise"):
-            _card(layout, commands, name)
-        layout.addWidget(MenuCard("Remove hiss", "Two steps: learn it, then remove it",
-                                  [("Step 1: Learn the hiss (select only hiss)", commands["noise_profile"]),
-                                   ("Step 2: Remove the hiss (select the sound)", commands["noise_reduce"])]))
-        for name in ("highpass", "lowpass", "bandpass"):
-            _card(layout, commands, name)
+        hiss = MenuCard("noise_reduce", theme, "Remove hiss", "Two steps: learn it, then remove it",
+                        [("Step 1: Learn the hiss (select only hiss)", commands["noise_profile"]),
+                         ("Step 2: Remove the hiss (select the sound)", commands["noise_reduce"])])
+        _effect_section(layout, "Quick fixes",
+                        [effect("gain"), effect("classical_denoise"), hiss,
+                         effect("highpass"), effect("lowpass"), effect("bandpass")], is_open=True)
         groups: dict[str, list[str]] = {}
         for name, spec in SPECS.items():
             groups.setdefault(spec.group, []).append(name)
         groups[AI_GROUP].append("ai_declip")  # own backend path, not in SPECS
+        groups["Volume and Compression"].remove("loudness_normalize")  # shares the Normalize button
         for group, names in groups.items():
-            _section(layout, "AI repair" if group == AI_GROUP else group)
-            for name in names:
-                if name == "loudness_normalize":
-                    continue  # shares the Normalize card
-                if name == "normalize":
-                    layout.addWidget(MenuCard(
-                        "Normalize", "Match a peak or a loudness level",
-                        [("Peak level (dBFS)…", commands["normalize"]),
-                         ("Loudness (LUFS)…", commands["loudness_normalize"])]))
-                    continue
-                title = "" if name == "ai_declip" else SPECS[name].title
-                _card(layout, commands, name, title, AI_HINT if group == AI_GROUP else "")
+            _effect_section(layout, "AI repair" if group == AI_GROUP else group,
+                            [effect(name, group == AI_GROUP) for name in names])
 
     def add(layout: QVBoxLayout) -> None:
         _section(layout, "Insert at the cursor")
@@ -216,4 +267,4 @@ def build_sidebar(commands: dict[str, QAction]) -> QWidget:
     group.idClicked.connect(stack.setCurrentIndex)
     outer.addLayout(tabs)
     outer.addWidget(stack, 1)
-    return root
+    return root, root.findChildren(EffectButton)

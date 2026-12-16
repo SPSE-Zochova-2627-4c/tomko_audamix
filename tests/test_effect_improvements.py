@@ -442,3 +442,29 @@ def test_both_normalize_effects_share_one_card(qtbot: QtBot, tmp_path: Path) -> 
              if {action for _, action in card.steps} == {window.commands["normalize"],
                                                           window.commands["loudness_normalize"]}]
     assert len(cards) == 1
+
+
+def test_cancel_stops_a_torch_model_between_layers() -> None:
+    torch = pytest.importorskip("torch")
+    from audamix.ai import chunking
+
+    ran: list[int] = []
+
+    class Step(torch.nn.Module):  # type: ignore[misc, name-defined]
+        def forward(self, x):  # type: ignore[no-untyped-def]
+            ran.append(1)
+            chunking.cancel.set()  # the user presses Cancel while the first layer runs
+            return x
+
+    model = torch.nn.Sequential(Step(), Step(), Step())
+    try:
+        with pytest.raises(chunking.Cancelled), chunking.interruptible():
+            try:
+                model(torch.zeros(1))
+            except Exception:  # what a model library might do
+                pytest.fail("Cancelled was swallowed")
+        assert len(ran) == 1
+    finally:
+        chunking.cancel.clear()
+    model(torch.zeros(1))  # the hook is gone again
+    chunking.cancel.clear()

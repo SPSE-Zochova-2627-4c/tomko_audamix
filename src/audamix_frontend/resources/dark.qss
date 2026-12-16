@@ -72,6 +72,14 @@ QLabel { background: transparent; }
 #tab:hover { color: @text@; background: @accent_soft@; }
 #tab:checked { color: #ffffff; border: none; background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 @accent@, stop:1 @accent2@); }
 #section { color: @accent2@; font-size: 11px; font-weight: 700; letter-spacing: 2px; background: transparent; }
+#sectionToggle { color: @accent2@; font-size: 11px; font-weight: 700; letter-spacing: 2px; text-align: left;
+    background: transparent; border: 1px solid transparent; border-radius: 8px; padding: 8px 4px; }
+#sectionToggle:hover, #sectionToggle:focus { background: @accent_soft@; border-color: @border@; }
+#effect { background: @control@; border: 1px solid @border@; border-radius: 12px; padding: 0; }
+#effect:hover, #effect:focus { border-color: @accent2@; background: @accent_soft@; }
+#effect:pressed { background: @accent@; }
+#effect:disabled { background: transparent; border-color: @border@; }
+#effect::menu-indicator { width: 0; } /* Qt's own arrow pushes the icon off centre; MenuCard adds one */
 #card { text-align: left; background: @control@; border: 1px solid @border@; border-radius: 12px; padding: 0; }
 #card:hover { border-color: @accent2@; background: @accent_soft@; }
 #card:pressed { background: @accent@; }

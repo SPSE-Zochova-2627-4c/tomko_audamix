@@ -227,7 +227,8 @@ class MainWindow(QMainWindow):
         root.addWidget(toolbar)
         body = QHBoxLayout()
         body.setSpacing(0)
-        body.addWidget(build_sidebar(self.commands))
+        sidebar, self._effect_buttons = build_sidebar(self.commands, self.theme)
+        body.addWidget(sidebar)
         body.addLayout(self._create_main_column(central), 1)
         root.addLayout(body, 1)
         self.setCentralWidget(central)
@@ -762,6 +763,8 @@ class MainWindow(QMainWindow):
         self.meter.set_theme(self.theme)
         for button in self._icon_buttons:
             button.set_theme(self.theme)
+        for effect_button in self._effect_buttons:
+            effect_button.set_theme(self.theme)
         self.settings.setValue("theme", self.theme)
 
     @Slot(bool)
@@ -971,7 +974,7 @@ class MainWindow(QMainWindow):
 
     def _cancel_effect(self) -> None:
         self.cancel_button.setEnabled(False)
-        self.statusBar().showMessage("Cancelling… the current step has to finish first")
+        self.statusBar().showMessage("Cancelling…")
         self.project.cancel_effect()
 
     @Slot(bool, str)

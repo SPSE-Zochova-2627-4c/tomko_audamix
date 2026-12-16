@@ -556,6 +556,40 @@ def test_new_effects_are_sidebar_cards_gated_on_a_loaded_track(qtbot: QtBot, tmp
     assert all(window.commands[name].isEnabled() for name in effects.SPECS)
 
 
+def test_effect_buttons_show_an_icon_and_keep_their_words_on_hover(qtbot: QtBot, tmp_path: Path) -> None:
+    window = MainWindow(settings=QSettings(str(tmp_path / "i.ini"), QSettings.Format.IniFormat))
+    qtbot.addWidget(window)
+    from audamix_frontend.sidebar import Card
+
+    for button in window._effect_buttons:
+        assert button.text() == "" and button.accessibleName() in button.toolTip()
+        if isinstance(button, Card):
+            assert button.action.text().rstrip("…") in button.toolTip()
+        image = button.icon().pixmap(30, 30).toImage()
+        assert any(image.pixelColor(x, y).alpha() for x in range(image.width())
+                   for y in range(image.height())), button.icon_name
+    before = window._effect_buttons[0].icon().cacheKey()
+    window.commands["light_theme"].trigger()
+    assert window._effect_buttons[0].icon().cacheKey() != before
+
+
+def test_only_quick_fixes_starts_open_and_sections_toggle(qtbot: QtBot, tmp_path: Path) -> None:
+    window = MainWindow(settings=QSettings(str(tmp_path / "c.ini"), QSettings.Format.IniFormat))
+    qtbot.addWidget(window)
+    window.show()
+    from audamix_frontend.sidebar import EffectButton, SectionToggle
+
+    sections = window.findChildren(SectionToggle)
+    assert [s.title for s in sections if s.isChecked()] == ["Quick fixes"]
+    assert sum(len(s.body.findChildren(EffectButton)) for s in sections) == len(window._effect_buttons)
+    assert all(s.body.isVisible() == s.isChecked() for s in sections)
+    closed = next(s for s in sections if not s.isChecked())
+    qtbot.mouseClick(closed, Qt.MouseButton.LeftButton)
+    assert closed.body.isVisible() and closed.text().startswith("▾")
+    qtbot.keyClick(closed, Qt.Key.Key_Space)
+    assert not closed.body.isVisible() and closed.text().startswith("▸")
+
+
 def test_effect_dialog_defaults_match_the_spec(qtbot: QtBot) -> None:
     for name, spec in effects.SPECS.items():
         if not spec.params:

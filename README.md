@@ -50,14 +50,14 @@ Efekty v skupine **AI repair** (postranný panel, záložka Effects) používaj�
 2. Ostatné modely (denoise, speech gate, isolation, declip) sa stiahnu samy pri prvom použití, na čo treba internet. AudioSR (AI Bandwidth) sťahuje model s 6 GB a na tomto počítači sa ho nepodarilo dokončiť.
 3. Voliteľný program `ffmpeg` v PATH odomkne Custom export.
 4. Testy (príkazy v časti Testy nižšie): reálne testy modelov bežia, ak sú nainštalované balíky a checkpoint, inak sa preskočia; na CPU sú pomalé.
-5. AI efekty bežia na CPU, ak nie je GPU (CUDA), a sú vtedy pomalé (najmä AI Dereverb). V Settings nastavte **AI effects speed** na Fast. Bežiaci efekt zruší tlačidlo **Cancel** v stavovom riadku; zastaví sa po dokončení aktuálneho úseku (dlhé AI efekty sa spracúvajú po častiach), zvuk zostane nezmenený.
+5. AI efekty bežia na CPU, ak nie je GPU (CUDA), a sú vtedy pomalé (najmä AI Dereverb). V Settings nastavte **AI effects speed** na Fast. Bežiaci efekt zruší tlačidlo **Cancel** v stavovom riadku, zvuk zostane nezmenený. AI model sa zastaví medzi dvoma vrstvami, zvyčajne do pár sekúnd; kým sa model ešte len načítava do pamäte, zrušenie sa prejaví až po načítaní.
 
 Licencie modelov a ich zdroje sú v `OMISSIONS.md`. Váhy modelov sa nepridávajú do repozitára.
 
 ## Projekt
 
 - `audamix.py` — priamy štart desktopovej aplikácie.
-- `src/audamix_frontend/` — Qt rozhranie: `window.py` (hlavné okno a akcie), `toolbar.py` (panel s ikonami, ikony sa kreslia v kóde), `sidebar.py` (karty efektov), `widgets.py` (priebeh, pravítko, spektrogram), `dialogs.py` (dialógy efektov a nastavení), `theme.py` s `resources/dark.qss` (farby a štýl) a `real_backend.py` (adaptéry na audio jadro).
+- `src/audamix_frontend/` — Qt rozhranie: `window.py` (hlavné okno a akcie), `toolbar.py` (panel s ikonami, ikony sa kreslia v kóde), `sidebar.py` (ikony efektov, súbory SVG v `resources/effects/`), `widgets.py` (priebeh, pravítko, spektrogram), `dialogs.py` (dialógy efektov a nastavení), `theme.py` s `resources/dark.qss` (farby a štýl) a `real_backend.py` (adaptéry na audio jadro).
 - `audamix/data/`, `audamix/dsp/`, `audamix/ai/` — načítanie, klasické DSP (`signal_processor.py`, strihové operácie v `editing.py`, efekty v `effects.py`) a voliteľné AI.
 - `audamix/main.py` — samostatné príkazové rozhranie, napr. `python -m audamix.main info vstup.wav`.
 - `tests/` — testy GUI, efektov a audio toku.
