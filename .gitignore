@@ -33,3 +33,15 @@ Thumbs.db
 venv*.tar.xz
 .~lock.*
 *.pdf
+
+# Audio stays on the computer: recordings are large and often copyrighted
+*.wav
+*.flac
+*.mp3
+*.ogg
+*.oga
+*.opus
+*.aif
+*.aiff
+*.caf
+*.m4a
