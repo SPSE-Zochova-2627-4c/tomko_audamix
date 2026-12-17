@@ -331,8 +331,10 @@ class MainWindow(QMainWindow):
         self.label_track.set_labels(track.labels if track else ())
         self.track_name.setText(track.name if track else "No track")
         self.track_info.setText(
-            f"{track.duration:.1f} s" if track else ""
+            f"{track.duration:.1f} s" + (" · not saved" if self.project.unsaved() else "") if track else ""
         )
+        self.setWindowTitle(f"{track.name}[*] - Audamix" if track else "Audamix")
+        self.setWindowModified(bool(self.project.unsaved()))
         self.rate_label.setText(f"{track.sample_rate:,} Hz · {track.channels} ch" if track else "No project")
         self.empty_state.setVisible(not loaded)
         for name in ("export", "select_all", "clear_selection", "play", "loop_play", "pause", "stop",
@@ -400,7 +402,7 @@ class MainWindow(QMainWindow):
         event.acceptProposedAction()
 
     def open_path(self, path: str) -> None:
-        if self._effect_thread is not None:
+        if self._effect_thread is not None or not self._may_discard():
             return
         self.transport.load("")
         ok, message = self.project.open_file(path)
@@ -422,6 +424,32 @@ class MainWindow(QMainWindow):
             self._fit_project()
             self._refresh()
 
+    def _ask_unsaved(self, unsaved: tuple[str, ...]) -> str:
+        """Ask what to do with unsaved work; returns ``"save"``, ``"discard"`` or ``"cancel"``."""
+        track = self.project.snapshot()
+        name = track.name if track is not None else "this track"
+        what = " and ".join({"audio": "changes", "notes": "notes"}[part] for part in unsaved)
+        buttons = QMessageBox.StandardButton
+        answer = QMessageBox.question(
+            self, "Unsaved work",
+            f"Do you want to save your {what} in {name}?\n\nOtherwise they will be lost.",
+            buttons.Save | buttons.Discard | buttons.Cancel, buttons.Save)
+        return {buttons.Save: "save", buttons.Discard: "discard"}.get(answer, "cancel")
+
+    def _may_discard(self) -> bool:
+        """True when the track can go: nothing is unsaved, the user saved it, or does not want it."""
+        unsaved = self.project.unsaved()
+        if not unsaved:
+            return True
+        answer = self._ask_unsaved(unsaved)
+        if answer != "save":
+            return answer == "discard"
+        if "audio" in unsaved:
+            self._export()
+        if "notes" in unsaved and "audio" not in self.project.unsaved():
+            self._export_labels()
+        return not self.project.unsaved()  # closing a save dialog without saving keeps the track open
+
     @Slot(bool)
     def _export(self, checked: bool = False) -> None:
         del checked
@@ -438,6 +466,7 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(message)
         if not ok:
             QMessageBox.warning(self, "Export unavailable", message)
+        self._refresh()
 
     @Slot(bool)
     def _undo(self, checked: bool = False) -> None:
@@ -445,7 +474,7 @@ class MainWindow(QMainWindow):
         if self.project.undo():
             self.transport.load("")
             self.statusBar().showMessage("Last change undone")
-        self._refresh()
+        self._after_structure_change()  # undoing a cut makes the track longer again
 
     @Slot(bool)
     def _redo(self, checked: bool = False) -> None:
@@ -543,6 +572,7 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(message)
             if not ok:
                 QMessageBox.warning(self, "Export unavailable", message)
+            self._refresh()
 
     @Slot(bool)
     def _statistics(self, checked: bool = False) -> None:
@@ -620,7 +650,7 @@ class MainWindow(QMainWindow):
         return self.selection[0]
 
     def _nudge_step(self) -> float:
-        return max(0.001, self.view.seconds_per_pixel * 10)
+        return max(0.00001, self.view.seconds_per_pixel * 10)
 
     @Slot(bool)
     def _nudge(self, checked: bool = False) -> None:
@@ -700,14 +730,19 @@ class MainWindow(QMainWindow):
         """Width of the part of the waveform that shows time, without the scale on the left."""
         return max(1, self.waveform.width() - AXIS_WIDTH)
 
+    def _scroll_scale(self) -> float:
+        """Scrollbar steps per second: microseconds, or coarser when a long track would not fit 32 bits."""
+        return min(1e6, 2e9 / max(1.0, self.view.duration))
+
     @Slot()
     def _sync_view(self) -> None:
         max_offset = max(0.0, self.view.duration - self._time_width() * self.view.seconds_per_pixel)
         self.view.offset = min(max_offset, self.view.offset)
         self.scrollbar.blockSignals(True)
-        self.scrollbar.setRange(0, round(max_offset * 1000))
-        self.scrollbar.setPageStep(round(self._time_width() * self.view.seconds_per_pixel * 1000))
-        self.scrollbar.setValue(round(self.view.offset * 1000))
+        scale = self._scroll_scale()
+        self.scrollbar.setRange(0, round(max_offset * scale))
+        self.scrollbar.setPageStep(max(1, round(self._time_width() * self.view.seconds_per_pixel * scale)))
+        self.scrollbar.setValue(round(self.view.offset * scale))
         self.scrollbar.blockSignals(False)
         self.ruler.rebuild()
         self.waveform.rebuild()
@@ -741,13 +776,13 @@ class MainWindow(QMainWindow):
 
     @Slot(int)
     def _scroll_changed(self, value: int) -> None:
-        self.view.offset = value / 1000
+        self.view.offset = value / self._scroll_scale()
         self.ruler.rebuild()
         self.waveform.rebuild()
 
     @Slot(int)
     def _scroll_wheel(self, direction: int) -> None:
-        self.scrollbar.setValue(self.scrollbar.value() + direction * max(100, self.scrollbar.pageStep() // 8))
+        self.scrollbar.setValue(self.scrollbar.value() + direction * max(1, self.scrollbar.pageStep() // 8))
 
     @Slot(bool)
     def _toggle_theme(self, checked: bool = False) -> None:
@@ -883,6 +918,8 @@ class MainWindow(QMainWindow):
     @Slot(bool)
     def _close_track(self, checked: bool = False) -> None:
         del checked
+        if not self._may_discard():
+            return
         self.transport.load("")
         self.project.close()
         self.selection = (0.0, 0.0)
@@ -914,7 +951,7 @@ class MainWindow(QMainWindow):
             parameters["start"] = start
             parameters["end"] = end
         if name == "ai_declip":
-            QMessageBox.information(self, "AI Declip", 
+            QMessageBox.information(self, "AI Declip",
                                     "VoiceFixer is made for speech. It generates the whole recording again, "
                                     "so music will be ruined. For music use Repair Clipping.")
         self._user_stopped = True
@@ -998,6 +1035,9 @@ class MainWindow(QMainWindow):
         if self._effect_thread is not None:
             event.ignore()
             self.statusBar().showMessage("Wait for the effect to finish, or press Cancel, before closing")
+            return
+        if not self._may_discard():
+            event.ignore()
             return
         self.transport.load("")
         self.settings.setValue("geometry", self.saveGeometry())

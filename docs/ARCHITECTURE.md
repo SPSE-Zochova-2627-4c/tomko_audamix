@@ -41,6 +41,10 @@ QAction / myš / klávesnica → ProjectModel / Transport (protokoly)
 
 `widgets.py` obsahuje `ViewState` na prevod času a pixelov, `TimelineRuler`, `WaveformView` a `SelectionBar`. Časová os prispôsobí hustotu značiek zoomu. Waveform a časová os vytvoria `QPixmap` pri zmene veľkosti, dát, témy či zoomu; bežný `paintEvent` kreslí cache, výber a playhead. Výber vzniká kliknutím/ťahaním. Koliesko posúva, Ctrl + koliesko približuje okolo kurzora. Stereo kanály sú zobrazené oddelene. Pri spektrograme je zvislá os lineárna. Ľavá lišta (`AXIS_WIDTH`) kreslí zvislú os v oboch zobrazeniach (`scale_ticks` vyberie okrúhle hodnoty s odstupom aspoň 30 px) a ovláda zvislý zoom: `amplitude_range` pre priebeh a `frequency_range` pre spektrogram, spoločné pre všetky kanály. Výpočet rozsahu okolo kurzora robí `zoom_span`.
 
+`wave_data.py` (`WaveData`) dáva pre každý stĺpec obrázka najnižšiu a najvyššiu hodnotu a RMS. Pri oddialení číta prehľad po 256 vzorkách, pri priblížení priamo vzorky. Pri menej ako jednej vzorke na pixel kreslí `WaveformView` lomenú čiaru. Spektrogram má prehľad celej stopy a po 80 ms bez pohybu sa pre viditeľný úsek dopočíta presný obrázok (`editing.spectrogram_part`).
+
+`AudioProject.unsaved()` porovnáva aktuálne audio a poznámky s posledným uloženým stavom, takže po vrátení všetkých krokov sa projekt nepovažuje za zmenený. `MainWindow._may_discard()` sa volá pred každou akciou, ktorá by stopu zahodila.
+
 `theme.py` drží farby tmavej aj svetlej témy, nastavuje `QPalette` a dopĺňa hodnoty do `resources/dark.qss`. Súbor QSS slúži ako spoločná šablóna aj pre svetlú tému; názov súboru je historický. Používané farby widgetov pochádzajú z `theme.py`.
 
 ## Efekty ako v Audacity

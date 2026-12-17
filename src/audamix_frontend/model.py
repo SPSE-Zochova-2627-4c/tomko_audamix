@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
@@ -11,6 +11,8 @@ import numpy as np
 from numpy.typing import NDArray
 
 from audamix.data.audio_data import SUPPORTED_AUDIO_EXTENSIONS
+
+from .wave_data import WaveData
 
 SUPPORTED_AUDIO_FILTER = "Audio (" + " ".join(f"*{suffix}" for suffix in SUPPORTED_AUDIO_EXTENSIONS) + ")"
 
@@ -44,6 +46,7 @@ class TrackSnapshot:
     revision: int = 0
     channel_peaks: tuple[tuple[tuple[float, float], ...], ...] = ()
     labels: tuple[Label, ...] = ()
+    wave: WaveData | None = field(default=None, compare=False, repr=False)  # detail for zooming in
 
 
 class ProjectModel(Protocol):
@@ -85,6 +88,8 @@ class ProjectModel(Protocol):
     def export_file(self, path: str, options: ExportOptions | None = None) -> tuple[bool, str]: ...
 
     def tags(self) -> dict[str, str]: ...
+
+    def unsaved(self) -> tuple[str, ...]: ...
 
     def close(self) -> None: ...
 
@@ -209,6 +214,9 @@ class StubProject:
     def export_file(self, path: str, options: ExportOptions | None = None) -> tuple[bool, str]:
         del path, options
         return False, "Export unavailable: connect an audio backend first. No file was written."
+
+    def unsaved(self) -> tuple[str, ...]:
+        return ()  # the demo never changes any audio
 
     def close(self) -> None:
         self._track = None

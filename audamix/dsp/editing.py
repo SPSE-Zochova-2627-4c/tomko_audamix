@@ -191,6 +191,26 @@ def spectrogram_image(samples: np.ndarray, sample_rate: int, columns: int = 1500
         mono = np.pad(mono, (0, window - mono.size))
     columns = max(1, min(columns, mono.size - window + 1))
     starts = np.linspace(0, mono.size - window, columns).astype(np.int64)
+    return _spectrum_columns(mono, starts, window, floor_db)
+
+
+def spectrogram_part(samples: np.ndarray, first: float, last: float, columns: int,
+                     window: int = 1024, floor_db: float = 90.0) -> np.ndarray:
+    """Like :func:`spectrogram_image`, but only for samples *first* to *last* of one channel.
+
+    Every column is centred on its own moment, so a zoomed-in picture lines up with the time axis.
+    """
+    centres = first + (np.arange(max(1, columns)) + 0.5) * (last - first) / max(1, columns)
+    starts = np.floor(centres).astype(np.int64) - window // 2
+    begin, end = int(starts[0]), int(starts[-1]) + window
+    part = np.asarray(samples[max(0, begin):max(0, end)], dtype=np.float64)
+    before = max(0, -begin)  # silence around the track
+    part = np.pad(part, (before, max(0, end - begin - before - part.size)))
+    return _spectrum_columns(part, starts - begin, window, floor_db)
+
+
+def _spectrum_columns(mono: np.ndarray, starts: np.ndarray, window: int, floor_db: float) -> np.ndarray:
+    columns = starts.size
     taper = np.hanning(window)
     image = np.empty((window // 2 + 1, columns), dtype=np.float64)
     for index in range(0, columns, 256):

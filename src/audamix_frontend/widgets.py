@@ -6,7 +6,7 @@ import math
 
 import numpy as np
 from numpy.typing import NDArray
-from PySide6.QtCore import QEvent, QPoint, QRectF, QSignalBlocker, Qt, Signal, Slot
+from PySide6.QtCore import QEvent, QLineF, QPoint, QPointF, QRectF, QSignalBlocker, Qt, QTimer, Signal, Slot
 from PySide6.QtGui import (
     QColor,
     QContextMenuEvent,
@@ -24,9 +24,12 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QMenu, QToolTip, QWidget
 
+from audamix.dsp import editing
+
 from .model import Label, TrackSnapshot
 from .numbers import DecimalSpinBox
 from .theme import color
+from .wave_data import WaveData
 
 
 def _heat_table() -> list[int]:
@@ -48,6 +51,9 @@ def _heat_table() -> list[int]:
 _HEAT = _heat_table()
 
 
+MIN_SECONDS_PER_PIXEL = 2e-6  # about eleven pixels per sample at 44.1 kHz
+
+
 class ViewState:
     """Shared time-to-pixel mapping for ruler and waveform."""
 
@@ -64,14 +70,22 @@ class ViewState:
 
     def zoom(self, factor: float, anchor_x: float, width: int) -> None:
         anchor_time = self.time_at(anchor_x)
-        self.seconds_per_pixel = max(0.001, min(10.0, self.seconds_per_pixel / factor))
+        self.seconds_per_pixel = max(MIN_SECONDS_PER_PIXEL, min(10.0, self.seconds_per_pixel / factor))
         self.offset = max(0.0, min(self.duration - width * self.seconds_per_pixel,
                                    anchor_time - anchor_x * self.seconds_per_pixel))
 
     def fit(self, start: float, end: float, width: int) -> None:
-        span = max(0.1, end - start)
-        self.seconds_per_pixel = span / max(1, width)
+        self.seconds_per_pixel = max(MIN_SECONDS_PER_PIXEL, (end - start) / max(1, width))
         self.offset = max(0.0, start)
+
+
+def _visible_span(view: ViewState, start: float, end: float, width: int) -> tuple[int, int]:
+    """Pixels of *start..end* cut to the time area.
+
+    Zoomed in to single samples, the rest of a long selection is too far away for Qt's 32-bit numbers.
+    """
+    left, right = (min(float(width), max(0.0, view.x_at(at)) + AXIS_WIDTH) for at in (start, end))
+    return round(left), max(round(right), round(left) + (1 if left < width and view.x_at(end) >= 0 else 0))
 
 
 def _sharp_pixmap(widget: QWidget, background: QColor) -> QPixmap:
@@ -89,6 +103,8 @@ def _sharp_pixmap(widget: QWidget, background: QColor) -> QPixmap:
 AXIS_WIDTH = 44  # the bar on the left with the amplitude or frequency scale; click it to zoom
 EDGE_GRAB_PIXELS = 6
 DRAG_PIXELS = 4  # a shorter vertical drag on the bar counts as a click
+
+DETAIL_DELAY_MS = 80
 
 FULL_AMPLITUDE = 1.16  # the whole amplitude scale, with a little air above full scale
 MIN_AMPLITUDE_SPAN = 0.02
@@ -163,20 +179,23 @@ class TimelineRuler(QWidget):
         font.setFeature(QFont.Tag("tnum"), 1)  # digits of equal width, so all labels line up
         painter.setFont(font)
         tick_pen, text_pen = QPen(color(self.theme, "muted")), QPen(color(self.theme, "text"))
-        target_pixels = 85
-        rough = self.view.seconds_per_pixel * target_pixels
-        power = 10 ** math.floor(math.log10(max(rough, 0.001)))
+        rough = self.view.seconds_per_pixel * 85
+        if rough < 0.05:
+            rough = self.view.seconds_per_pixel * 130  # labels with many decimals need more room
+        power = 10.0 ** math.floor(math.log10(rough))
         step = min((power, 2 * power, 5 * power, 10 * power), key=lambda value: abs(value - rough))
-        first = math.ceil(self.view.offset / step) * step
-        tick = first
-        while tick <= self.view.time_at(self.width() - AXIS_WIDTH):
+        decimals = max(0, -math.floor(math.log10(step) + 1e-9))
+        index = math.ceil(self.view.offset / step)
+        last = self.view.time_at(self.width() - AXIS_WIDTH)
+        while index * step <= last:
+            tick = round(index * step, decimals)
             x = round(self.view.x_at(tick)) + AXIS_WIDTH
             painter.setPen(tick_pen)
             painter.drawLine(x, 20, x, 30)
             painter.setPen(text_pen)
-            label = f"{tick:.1f}s" if step < 1 else f"{int(tick // 60):02d}:{int(tick % 60):02d}"
+            label = f"{tick:.{decimals}f}s" if decimals else f"{int(tick // 60):02d}:{int(tick % 60):02d}"
             painter.drawText(x + 3, 15, label)
-            tick += step
+            index += 1
         painter.end()
         self.update()
 
@@ -194,9 +213,9 @@ class TimelineRuler(QWidget):
         if end > start:
             band = color(self.theme, "selection")
             band.setAlpha(80)
-            x0 = round(self.view.x_at(start)) + AXIS_WIDTH
-            x1 = round(self.view.x_at(end)) + AXIS_WIDTH
-            painter.fillRect(x0, 0, max(1, x1 - x0), self.height(), band)
+            x0, x1 = _visible_span(self.view, start, end, self.width())
+            if x1 > x0:
+                painter.fillRect(x0, 0, x1 - x0, self.height(), band)
         # Playback marker: a small downward triangle, shown only while audio plays or is paused.
         if self.playhead is None:
             return
@@ -241,6 +260,13 @@ class WaveformView(QWidget):
         self._axis_drag: tuple[float, float] | None = None  # y where a drag on the left bar began, y now
         self._zoom_cursor = _zoom_cursor()
         self._spectrogram_data: tuple[NDArray[np.uint8], ...] | None = None
+        # A sharper spectrogram of just the visible part. It takes longer to compute, so the stretched
+        # overview is shown until the view has been still for a moment.
+        self._detail: tuple[object, list[QImage]] | None = None
+        self._detail_timer = QTimer(self)
+        self._detail_timer.setSingleShot(True)
+        self._detail_timer.setInterval(DETAIL_DELAY_MS)
+        self._detail_timer.timeout.connect(self._compute_detail)
         self._cache = QPixmap()
         self._selection_color = color(self.theme, "selection")
         self._selection_color.setAlpha(95)
@@ -263,6 +289,7 @@ class WaveformView(QWidget):
         if data is self._spectrogram_data:
             return
         self._spectrogram_data = data
+        self._detail = None
         if data is None:
             self._spectrogram = None
         else:
@@ -438,6 +465,83 @@ class WaveformView(QWidget):
             self.playhead = seconds
             self.update()
 
+    def _draw_wave(self, painter: QPainter, wave: WaveData, channel: int, zero_y: float, scale: float,
+                   right: int) -> None:
+        """One channel from the real audio: lowest to highest value per pixel, or single samples."""
+        assert self.track is not None
+        rate = self.track.sample_rate
+        per_pixel = self.view.seconds_per_pixel * rate  # samples in one pixel
+        first = self.view.offset * rate
+        if per_pixel < 1:
+            begin = max(0, math.floor(first) - 1)
+            end = min(wave.frames, math.ceil(first + (right - AXIS_WIDTH) * per_pixel) + 2)
+            values = wave.samples[begin:end, channel]
+            points = [QPointF(AXIS_WIDTH + (index - first) / per_pixel, zero_y - value * scale)
+                      for index, value in enumerate(values.tolist(), begin)]
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(QPen(color(self.theme, "wave"), 1.5))
+            painter.drawPolyline(points)
+            if per_pixel < 0.2:  # at least five pixels apart: show the samples themselves
+                painter.setPen(QPen(color(self.theme, "rms"), 4, Qt.PenStyle.SolidLine,
+                                    Qt.PenCapStyle.RoundCap))
+                painter.drawPoints(points)
+            return
+        edges = np.floor(first + np.arange(right - AXIS_WIDTH + 1) * per_pixel).astype(np.int64)
+        edges = np.clip(edges, 0, wave.frames)
+        low, high, rms = wave.columns(channel, edges)
+        # Reach to the next column's range, otherwise steep parts fall apart into separate dashes.
+        low[:-1], high[:-1] = np.minimum(low[:-1], high[1:]), np.maximum(high[:-1], low[1:])
+        for role, bottom, top in (("wave", low, high),
+                                  ("rms", np.maximum(low, -rms), np.minimum(high, rms))):
+            if role == "rms" and per_pixel < 16:
+                break  # an average of a few samples says nothing
+            painter.setPen(QPen(color(self.theme, role)))
+            y_top = np.round(zero_y - top * scale).tolist()
+            y_bottom = np.round(zero_y - bottom * scale).tolist()
+            painter.drawLines([QLineF(x, a, x, b) for x, (a, b) in
+                               enumerate(zip(y_top, y_bottom, strict=True), AXIS_WIDTH) if b >= a])
+
+    def _draw_peaks(self, painter: QPainter, channel: int, zero_y: float, scale: float, right: int) -> None:
+        """Fallback for a track that comes without audio (the demo backend)."""
+        assert self.track is not None
+        peaks = self.track.channel_peaks[channel] if self.track.channel_peaks else self.track.peaks
+        for x in range(AXIS_WIDTH, right):
+            at = self.view.time_at(x - AXIS_WIDTH)
+            pair = peaks[min(len(peaks) - 1, int(at / self.track.duration * len(peaks)))]
+            for role, value in zip(("wave", "rms"), pair, strict=True):
+                painter.setPen(QPen(color(self.theme, role)))
+                painter.drawLine(x, round(zero_y - value * scale), x, round(zero_y + value * scale))
+
+    def _detail_key(self) -> tuple[object, ...]:
+        assert self.track is not None
+        return (self.track.revision, self.view.offset, self.view.seconds_per_pixel, self.width())
+
+    def _current_detail(self) -> list[QImage] | None:
+        """The sharp spectrogram of the visible part, or ``None`` while it still has to be computed."""
+        if self.track is None or self.track.wave is None:
+            return None
+        if self._detail is not None and self._detail[0] == self._detail_key():
+            return self._detail[1]
+        self._detail_timer.start()
+        return None
+
+    @Slot()
+    def _compute_detail(self) -> None:
+        if self._spectrogram is None or self.track is None or self.track.wave is None:
+            return
+        wave, view = self.track.wave, self.view
+        # The same right edge as in rebuild(), so the picture is not stretched.
+        end_x = AXIS_WIDTH + round((self.track.duration - view.offset) / view.seconds_per_pixel)
+        columns = min(self.width(), end_x) - AXIS_WIDTH
+        if columns <= 0:
+            return
+        first = view.offset * self.track.sample_rate
+        last = first + columns * view.seconds_per_pixel * self.track.sample_rate
+        images = [self._heat_image(editing.spectrogram_part(wave.samples[:, channel], first, last, columns))
+                  for channel in range(wave.samples.shape[1])]
+        self._detail = (self._detail_key(), images)
+        self.rebuild()
+
     def rebuild(self) -> None:
         if self.width() <= 0 or self.height() <= 0:
             return
@@ -466,11 +570,16 @@ class WaveformView(QWidget):
                 low, high = self.vertical_range()
                 nyquist = self.track.sample_rate / 2
                 painter.setPen(QPen(color(self.theme, "border")))
-                for lane, image in enumerate(self._spectrogram):
+                detail = self._current_detail()
+                for lane, image in enumerate(detail or self._spectrogram):
                     top = lane_height * lane
-                    per_second = image.width() / max(self.track.duration, 1e-9)
-                    source_left = self.view.offset * per_second
-                    source_width = (visible_end_x - ruler_width) * self.view.seconds_per_pixel * per_second
+                    if detail is not None:
+                        source_left, source_width = 0.0, float(image.width())
+                    else:
+                        per_second = image.width() / max(self.track.duration, 1e-9)
+                        source_left = self.view.offset * per_second
+                        source_width = ((visible_end_x - ruler_width) * self.view.seconds_per_pixel
+                                        * per_second)
                     painter.drawImage(
                         QRectF(ruler_width, top, visible_end_x - ruler_width, lane_height),
                         image,
@@ -490,28 +599,19 @@ class WaveformView(QWidget):
             channel_height = self.height() / self.track.channels
             low, high = self.vertical_range()
             scale = channel_height / (high - low)
-            wave_pen, rms_pen = QPen(color(self.theme, "wave")), QPen(color(self.theme, "rms"))
             for channel in range(self.track.channels):
                 top = channel_height * channel
                 zero_y = top + high * scale  # outside the lane when zoomed in on the peaks
                 self._draw_axis(painter, top, channel_height, self.width())
                 painter.save()
-                painter.setClipRect(QRectF(0, top, self.width(), channel_height))
+                painter.setClipRect(QRectF(ruler_width, top, self.width() - ruler_width, channel_height))
                 painter.setPen(QPen(color(self.theme, "center")))
                 painter.drawLine(ruler_width, round(zero_y), self.width(), round(zero_y))
-                # Peaks are precomputed once by the backend. This loop runs only
-                # when the cache changes, never on playhead/selection repaints.
-                peaks_for_channel = (self.track.channel_peaks[channel]
-                                     if self.track.channel_peaks else self.track.peaks)
-                count = len(peaks_for_channel)
-                for x in range(ruler_width, visible_end_x):
-                    at = self.view.time_at(x - ruler_width)
-                    index = min(count - 1, int(at / self.track.duration * count))
-                    peak, rms = peaks_for_channel[index]
-                    painter.setPen(wave_pen)
-                    painter.drawLine(x, round(zero_y - peak * scale), x, round(zero_y + peak * scale))
-                    painter.setPen(rms_pen)
-                    painter.drawLine(x, round(zero_y - rms * scale), x, round(zero_y + rms * scale))
+                if visible_end_x > ruler_width:
+                    if self.track.wave is not None:
+                        self._draw_wave(painter, self.track.wave, channel, zero_y, scale, visible_end_x)
+                    else:
+                        self._draw_peaks(painter, channel, zero_y, scale, visible_end_x)
                 painter.restore()
                 if channel:
                     painter.setPen(QPen(color(self.theme, "center")))
@@ -549,19 +649,20 @@ class WaveformView(QWidget):
                 painter.drawLine(0, round(y), self.width(), round(y))
         start, end = self.selection
         if end > start:
-            painter.fillRect(round(self.view.x_at(start)) + AXIS_WIDTH, 0,
-                             round((end - start) / self.view.seconds_per_pixel), self.height(),
-                             self._selection_color)
+            x0, x1 = _visible_span(self.view, start, end, self.width())
+            painter.fillRect(x0, 0, x1 - x0, self.height(), self._selection_color)
         # Two independent needles, as in Audacity: the edit cursor (thin line at the click point,
         # visible when nothing is selected) and the green playhead that only exists during playback.
         if end <= start:
             x = round(self.view.x_at(start)) + AXIS_WIDTH
-            painter.setPen(QPen(color(self.theme, "text"), 1))
-            painter.drawLine(x, 0, x, self.height())
+            if AXIS_WIDTH <= x <= self.width():
+                painter.setPen(QPen(color(self.theme, "text"), 1))
+                painter.drawLine(x, 0, x, self.height())
         if self.playhead is not None:
             x = round(self.view.x_at(self.playhead)) + AXIS_WIDTH
-            painter.setPen(self._playhead_pen)
-            painter.drawLine(x, 0, x, self.height())
+            if AXIS_WIDTH <= x <= self.width():
+                painter.setPen(self._playhead_pen)
+                painter.drawLine(x, 0, x, self.height())
 
     def _time_at_event(self, event: QMouseEvent) -> float:
         return self.view.time_at(max(0.0, event.position().x() - AXIS_WIDTH))
@@ -694,11 +795,14 @@ class LabelTrack(QWidget):
                 continue
             painter.setPen(QPen(accent, 1))
             if x1 > x0:
-                painter.fillRect(x0, 0, x1 - x0, self.height(), region)
-                painter.drawLine(x1, 0, x1, self.height())
-            painter.drawLine(x0, 0, x0, self.height())
+                left, right = _visible_span(self.view, label.start, label.end, self.width())
+                painter.fillRect(left, 0, right - left, self.height(), region)
+                if x1 <= self.width():
+                    painter.drawLine(x1, 0, x1, self.height())
+            if x0 >= 0:
+                painter.drawLine(x0, 0, x0, self.height())
             painter.setPen(color(self.theme, "text"))
-            painter.drawText(x0 + 4, 16, label.text)
+            painter.drawText(max(0, x0) + 4, 16, label.text)  # stays readable inside a long note
 
     def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         at = self.view.time_at(max(0.0, event.position().x() - AXIS_WIDTH))
