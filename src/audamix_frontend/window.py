@@ -56,7 +56,7 @@ from .widgets import (
 # Actions that need a non-empty selection / that change the audio structure.
 SELECTION_EDITS = ("cut", "copy", "delete", "trim", "silence", "fade_in", "fade_out")
 EFFECT_NAMES = ("gain", "lowpass", "highpass", "bandpass", "classical_denoise", "noise_profile",
-                "noise_reduce", "ai_declip", *EFFECT_SPECS)
+                "noise_reduce", *EFFECT_SPECS)
 GENERATORS = ("tone", "silence", "noise")
 
 
@@ -92,6 +92,7 @@ class MainWindow(QMainWindow):
         self.selection = (0.0, 0.0)
         self.commands: dict[str, QAction] = {}
         self._effect_thread: EffectThread | None = None
+        self._view_before_compare: tuple[float, tuple[float, float], float, float] | None = None
         self._was_playing = False
         self._loop_once = False
         self._user_stopped = True
@@ -155,6 +156,7 @@ class MainWindow(QMainWindow):
         self._action("exit", "Exit", "Ctrl+Q").triggered.connect(self.close)
         self._action("undo", "Undo", "Ctrl+Z").triggered.connect(self._undo)
         self._action("redo", "Redo", "Ctrl+Y").triggered.connect(self._redo)
+        self._action("compare", "Compare with Before", "B", checkable=True).triggered.connect(self._compare)
         for name, label, shortcut in (
             ("cut", "Cut", "Ctrl+X"), ("copy", "Copy", "Ctrl+C"), ("paste", "Paste", "Ctrl+V"),
             ("delete", "Delete", "Delete"), ("trim", "Trim to Selection", "Ctrl+T"),
@@ -201,8 +203,7 @@ class MainWindow(QMainWindow):
         for name, label in (("gain", "Change Gain…"), ("lowpass", "Low-Pass Filter…"),
                             ("highpass", "High-Pass Filter…"), ("bandpass", "Band-Pass Filter…"),
                             ("classical_denoise", "Median filter (clicks and crackle)"),
-                            ("noise_reduce", "Reduce Noise…"),
-                            ("ai_declip", "AI Declip")):
+                            ("noise_reduce", "Reduce Noise…")):
             self._action(name, label).triggered.connect(self._effect)
         self._action("noise_profile", "Get Noise Profile").triggered.connect(self._noise_profile)
         for name, spec in EFFECT_SPECS.items():
@@ -320,6 +321,7 @@ class MainWindow(QMainWindow):
     def _refresh(self) -> None:
         track = self.project.snapshot()
         loaded = track is not None
+        comparing = self.project.comparing()
         # The next step is the bright one: open a file first, then save the result.
         for button, bright in ((self.open_button, not loaded), (self.save_button, loaded)):
             button.setObjectName("primary" if bright else "")
@@ -331,7 +333,8 @@ class MainWindow(QMainWindow):
         self.label_track.set_labels(track.labels if track else ())
         self.track_name.setText(track.name if track else "No track")
         self.track_info.setText(
-            f"{track.duration:.1f} s" + (" · not saved" if self.project.unsaved() else "") if track else ""
+            f"{track.duration:.1f} s" + (" · before the last change" if comparing else
+                                         " · not saved" if self.project.unsaved() else "") if track else ""
         )
         self.setWindowTitle(f"{track.name}[*] - Audamix" if track else "Audamix")
         self.setWindowModified(bool(self.project.unsaved()))
@@ -348,7 +351,12 @@ class MainWindow(QMainWindow):
         self.commands["fit_selection"].setEnabled(loaded and self.selection[1] > self.selection[0])
         self.commands["undo"].setEnabled(self.project.can_undo())
         self.commands["redo"].setEnabled(self.project.can_redo())
+        self.commands["compare"].setEnabled(self.project.can_compare() and self._effect_thread is None)
+        self.commands["compare"].setChecked(comparing)
         self._update_edit_actions()
+        if comparing:  # the picture is not the audio that these would change or save
+            for name in ("export", "undo", "redo", *EFFECT_NAMES):
+                self.commands[name].setEnabled(False)
         if self._effect_thread is not None:
             for name in ("open", "export", "undo", "redo", "play", "loop_play", "pause", "stop",
                          "close_track", *EFFECT_NAMES):
@@ -356,13 +364,16 @@ class MainWindow(QMainWindow):
 
     def _update_edit_actions(self) -> None:
         loaded = self.project.snapshot() is not None
-        busy = self._effect_thread is not None
+        running = self._effect_thread is not None
+        busy = running or self.project.comparing()
         has_selection = self.selection[1] > self.selection[0]
         for name in SELECTION_EDITS:
             self.commands[name].setEnabled(loaded and has_selection and not busy)
         self.commands["paste"].setEnabled(loaded and self.project.can_paste() and not busy)
-        for name in ("add_label", "remove_labels", "export_labels", "statistics", "spectrogram"):
+        for name in ("add_label", "remove_labels", "export_labels"):
             self.commands[name].setEnabled(loaded and not busy)
+        for name in ("statistics", "spectrogram"):
+            self.commands[name].setEnabled(loaded and not running)
         for kind in GENERATORS:
             self.commands[f"generate_{kind}"].setEnabled(not busy)
         self.commands["preferences"].setEnabled(not busy)
@@ -441,6 +452,8 @@ class MainWindow(QMainWindow):
         unsaved = self.project.unsaved()
         if not unsaved:
             return True
+        if self.project.comparing():
+            self._compare(False)  # show what would be saved
         answer = self._ask_unsaved(unsaved)
         if answer != "save":
             return answer == "discard"
@@ -483,6 +496,33 @@ class MainWindow(QMainWindow):
             self.transport.load("")
             self.statusBar().showMessage("Change redone")
         self._after_structure_change()
+
+    @Slot(bool)
+    def _compare(self, checked: bool = False) -> None:
+        """Switch sound and picture between the audio and how it was before its last change."""
+        playing, position = self.transport.is_playing(), self.transport.position()
+        if checked:
+            self._view_before_compare = (self.view.duration, self.selection, self.view.offset,
+                                         self.view.seconds_per_pixel)
+        self.project.set_compare(checked)
+        length = self.view.duration
+        self._after_structure_change()
+        saved = self._view_before_compare
+        if not checked and saved is not None and length != self.view.duration == saved[0]:
+            # The length changed, so the view was refitted: go back to where the user was.
+            self._set_selection(*saved[1])
+            self.view.offset, self.view.seconds_per_pixel = saved[2:]
+            self._sync_view()
+        if playing:
+            self.transport.load(self.project.preview_path())
+            self.transport.seek(min(position, self.view.duration))
+            self.transport.play()
+        else:
+            self._stop()
+            self.transport.load("")
+        self.statusBar().showMessage(
+            "Before the last change. Press B again to go back." if self.project.comparing()
+            else "After the last change")
 
     def _after_structure_change(self) -> None:
         """Resync duration, selection and view after the audio length may have changed."""
@@ -925,6 +965,11 @@ class MainWindow(QMainWindow):
         self.selection = (0.0, 0.0)
         self._refresh()
 
+    def _confirm(self, title: str, warning: str) -> bool:
+        buttons = QMessageBox.StandardButton
+        return QMessageBox.warning(self, title, warning, buttons.Ok | buttons.Cancel,
+                                   buttons.Cancel) == buttons.Ok
+
     @Slot(bool)
     def _effect(self, checked: bool = False) -> None:
         del checked
@@ -946,14 +991,12 @@ class MainWindow(QMainWindow):
             parameters.update(dialog.parameters())
             clip_mode = dialog.clip_mode()
             self._remember_values(name, spec, parameters)
+        if spec is not None and spec.warning and not self._confirm(spec.title, spec.warning):
+            return
         start, end = self.selection
         if end > start:
             parameters["start"] = start
             parameters["end"] = end
-        if name == "ai_declip":
-            QMessageBox.information(self, "AI Declip",
-                                    "VoiceFixer is made for speech. It generates the whole recording again, "
-                                    "so music will be ruined. For music use Repair Clipping.")
         self._user_stopped = True
         self.transport.stop()
         self.progress.show()

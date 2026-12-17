@@ -551,7 +551,7 @@ def test_new_effects_are_sidebar_cards_gated_on_a_loaded_track(qtbot: QtBot, tmp
 
     on_cards = [c.action.objectName() for c in window.findChildren(Card)]
     on_cards += [action.objectName() for menu in window.findChildren(MenuCard) for _, action in menu.steps]
-    assert set(on_cards) >= set(effects.SPECS) | {"ai_declip"}  # AI Declip is not in SPECS
+    assert set(on_cards) >= set(effects.SPECS)
     assert len(on_cards) == len(set(on_cards))  # nothing is offered twice
     assert all(not window.commands[name].isEnabled() for name in effects.SPECS)  # nothing loaded
     path = tmp_path / "voice.wav"

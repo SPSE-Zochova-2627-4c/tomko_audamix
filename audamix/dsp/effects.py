@@ -29,6 +29,10 @@ class EffectNotice(UserWarning):
     """Status text from an effect; the frontend shows it in the status line."""
 
 
+class EffectRefused(Exception):
+    """The effect cannot or should not run on this audio; the message is shown to the user as is."""
+
+
 def is_ai_effect(name: str) -> bool:
     """True for effects in the AI group. Reads SPECS at call time so tests can add fakes."""
     spec = SPECS.get(name)
@@ -80,6 +84,7 @@ class EffectSpec:
     func: Callable[..., np.ndarray]
     note: str = ""  # shown in the dialog under the parameters
     changes_length: bool = False  # the result is shorter or longer than the input
+    warning: str = ""  # the user has to confirm this before the effect runs
 
 
 def _as2d(samples: np.ndarray) -> tuple[np.ndarray, Callable[[np.ndarray], np.ndarray]]:
@@ -453,6 +458,20 @@ def ai_denoise(samples: np.ndarray, rate: int, strength: float = 100.0) -> np.nd
     return _blend(dry, wet, strength)
 
 
+def ai_declip(samples: np.ndarray, rate: int) -> np.ndarray:
+    """Clipped speech generated again by VoiceFixer. Refuses audio without clipping."""
+    from audamix.data.audio_data import AudioData
+
+    audio = AudioData()
+    audio.samples = samples
+    audio.metadata = {"sample_rate": rate}
+    output, message = _audio_ai("AI Declip").declip(audio)
+    if not output.metadata.get("declipped", False):
+        raise EffectRefused(message)
+    warnings.warn(message, EffectNotice)
+    return np.asarray(output.samples, dtype=np.float64)
+
+
 def _dereverb_model() -> Any:
     """The shared SGMSE+ model, loaded on first use (imports Torch only here)."""
     from audamix.ai import model_cache
@@ -670,6 +689,9 @@ SPECS: dict[str, EffectSpec] = {
     "ai_denoise": EffectSpec("AI Denoise", AI_GROUP, (
         Param("strength", "Strength", 100.0, 0.0, 100.0, 0, " %", step=5.0),
     ), ai_denoise, note="Runs a pretrained model on this computer; the first run loads it."),
+    "ai_declip": EffectSpec("AI Declip", AI_GROUP, (), ai_declip, warning=(
+        "VoiceFixer is made for speech. It generates the whole recording again, so music will be "
+        "ruined. For music use Repair Clipping.")),
 }
 
 

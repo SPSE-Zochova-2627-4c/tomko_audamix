@@ -104,8 +104,7 @@ def test_memory_limit_drops_the_oldest_steps_but_keeps_one() -> None:
 
 
 def test_ai_declip_result_can_be_undone(project: AudioProject, monkeypatch: pytest.MonkeyPatch) -> None:
-    pytest.importorskip("torch")
-    from audamix.ai import audio_ai
+    from audamix.dsp import effects
 
     def declip(audio: AudioData) -> tuple[AudioData, str]:
         restored = AudioData()
@@ -113,7 +112,7 @@ def test_ai_declip_result_can_be_undone(project: AudioProject, monkeypatch: pyte
         restored.metadata = {**audio.metadata, "declipped": True}
         return restored, "Restored estimate"
 
-    monkeypatch.setattr(audio_ai, "shared", lambda: SimpleNamespace(declip=declip))
+    monkeypatch.setattr(effects, "_audio_ai", lambda title: SimpleNamespace(declip=declip))
     original = samples(project).copy()
     assert project.apply_effect("ai_declip", {})[0]
     np.testing.assert_allclose(samples(project), original * 0.5, atol=1e-7)

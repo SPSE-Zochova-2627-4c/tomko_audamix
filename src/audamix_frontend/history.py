@@ -103,6 +103,18 @@ class History:
         self._trim()
         return state
 
+    def before_last_change(self, current: State) -> State | None:
+        """The audio before its last change, without undoing it. Steps that only changed notes are skipped."""
+        state = current
+        for step in reversed(self._undo):
+            state = _apply(step, state)
+            if state.version is not current.version:
+                return state
+        return None
+
+    def has_earlier_audio(self, version: object) -> bool:
+        return any(step.version is not version for step in self._undo)
+
     def can_undo(self) -> bool:
         return bool(self._undo)
 

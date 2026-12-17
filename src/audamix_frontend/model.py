@@ -69,6 +69,12 @@ class ProjectModel(Protocol):
 
     def can_redo(self) -> bool: ...
 
+    def can_compare(self) -> bool: ...
+
+    def comparing(self) -> bool: ...
+
+    def set_compare(self, on: bool) -> None: ...
+
     def can_paste(self) -> bool: ...
 
     def edit(self, name: str, parameters: dict[str, float]) -> tuple[bool, str]: ...
@@ -178,6 +184,15 @@ class StubProject:
 
     def can_redo(self) -> bool:
         return False
+
+    def can_compare(self) -> bool:
+        return False
+
+    def comparing(self) -> bool:
+        return False
+
+    def set_compare(self, on: bool) -> None:
+        del on  # the demo never changes any audio, so there is nothing to compare
 
     def can_paste(self) -> bool:
         return False

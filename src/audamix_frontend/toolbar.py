@@ -19,7 +19,7 @@ GROUPS: tuple[tuple[tuple[str, str], ...], ...] = (
     (("cut", "Cut the selection"), ("copy", "Copy the selection"), ("paste", "Paste at the cursor"),
      ("delete", "Delete the selection"), ("trim", "Keep only the selection"),
      ("silence", "Make the selection silent"), ("fade_in", "Fade in"), ("fade_out", "Fade out")),
-    (("undo", "Undo"), ("redo", "Redo")),
+    (("undo", "Undo"), ("redo", "Redo"), ("compare", "Compare: before or after the last change")),
     (("zoom_out", "Zoom out"), ("zoom_in", "Zoom in"), ("fit_project", "Show the whole track")),
 )
 
@@ -48,6 +48,8 @@ SHAPES: dict[str, list[Prim]] = {
     "fade_in": [("s", 3, 19, 21, 19), ("s", 6, 19, 6, 16), ("s", 10, 19, 10, 13),
                 ("s", 14, 19, 14, 10), ("s", 18, 19, 18, 6)],
     "undo": [("l", [(9, 5), (4, 10), (9, 15)]), ("a", 4, 8, 16, 12, 90, -180), ("s", 4, 10, 12, 10)],
+    "compare": [("s", 12, 3, 12, 21), ("s", 4, 10, 4, 14), ("s", 8, 8, 8, 16),
+                ("s", 16, 5, 16, 19), ("s", 20, 8, 20, 16)],
     "zoom_in": [("e", 4, 4, 12, 12), ("s", 14, 14, 20, 20), ("s", 7, 10, 13, 10), ("s", 10, 7, 10, 13)],
     "zoom_out": [("e", 4, 4, 12, 12), ("s", 14, 14, 20, 20), ("s", 7, 10, 13, 10)],
     "fit_project": [("l", [(4, 9), (4, 4), (9, 4)]), ("l", [(15, 4), (20, 4), (20, 9)]),

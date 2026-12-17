@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import tempfile
 import warnings
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
@@ -16,6 +18,7 @@ from audamix.ai.chunking import Cancelled, cancel, interruptible
 from audamix.data import ffmpeg_export
 from audamix.data.audio_data import OUTPUT_FORMATS, TAG_SUPPORT, AudioData
 from audamix.dsp import editing, effects
+from audamix.dsp.effects import EffectRefused
 from audamix.dsp.signal_processor import STFT_SIZE, SignalProcessor
 
 from .dialogs import device_key
@@ -23,11 +26,6 @@ from .history import History, State
 from .model import ExportOptions, Label, TrackSnapshot
 from .wave_data import WaveData
 
-
-class _Refused(Exception):
-    """An effect that cannot or should not run; the message is shown to the user as is."""
-
-# Every undo step keeps a full copy of the audio, so the history must be bounded.
 MAX_UNDO_STEPS = 20  # default; the Settings dialog can change it
 
 # What to do when an effect would go above full scale: limit the peaks of the processed part,
@@ -39,6 +37,37 @@ CONTEXT_SECONDS = 0.5
 CONTEXT_EFFECTS = frozenset({"lowpass", "highpass", "bandpass", "bass_treble", "parametric_eq", "notch"})
 # Reversing or inverting does not fade into the original audio: the blend would mix moments.
 EDGE_BLEND_SKIP = frozenset({"reverse", "invert"})
+
+
+@dataclass(frozen=True)
+class _Edit:
+    """What one structural edit works with; *start* and *end* are sample numbers of the selection."""
+
+    samples: NDArray[Any]
+    labels: tuple[Label, ...]
+    start: int
+    end: int
+    rate: int
+    parameters: dict[str, float]
+
+    @property
+    def has_selection(self) -> bool:
+        return self.end > self.start
+
+    @property
+    def seconds(self) -> float:
+        return (self.end - self.start) / self.rate
+
+    @property
+    def channels(self) -> int:
+        return 1 if self.samples.ndim == 1 else int(self.samples.shape[1])
+
+    def need_selection(self, message: str) -> None:
+        if not self.has_selection:
+            raise EffectRefused(message)
+
+
+_EditResult = tuple[NDArray[Any], tuple[Label, ...], str]  # new audio, moved notes, message
 
 
 def _default(name: str, key: str) -> float:
@@ -86,17 +115,19 @@ class AudioProject:
         self._history = History(MAX_UNDO_STEPS)
         self._labels: tuple[Label, ...] = ()
         self._clipboard: tuple[NDArray[np.float64], int] | None = None
-        self._spectrogram: tuple[int, tuple[NDArray[np.uint8], ...]] | None = None
         self._revision = 0
         self._snapshot: TrackSnapshot | None = None
-        self._wave_of: AudioData | None = None  # the audio that the snapshot's waveform describes
+        self._before: State | None = None  # shown and played instead of the audio while comparing
+        # Kept per audio version, so switching between before and after does not compute them again.
+        self._waves: dict[object, WaveData] = {}
+        self._spectrograms: dict[object, tuple[NDArray[np.uint8], ...]] = {}
+        self._previews: dict[tuple[object, tuple[float, float]], Path] = {}
         self._version = object()  # marks one state of the audio; undo brings the old mark back
         self._saved_version: object | None = None  # the state that is on disk
         self._saved_labels: tuple[Label, ...] = ()
         self._controls = (1.0, 0.0)
         self._preview_dir: tempfile.TemporaryDirectory[str] | None = None
-        self._preview_key: tuple[int, tuple[float, float]] | None = None
-        self._preview_file = ""
+        self._preview_count = 0
         self._noise: tuple[NDArray[np.float64], int] | None = None  # (samples, sample rate)
 
     def snapshot(self) -> TrackSnapshot | None:
@@ -111,54 +142,70 @@ class AudioProject:
                 return False, "Only mono and stereo audio are supported."
         except Exception as exc:
             return False, f"Could not open audio: {exc}"
-        previous_audio = self._audio
-        previous_snapshot = self._snapshot
-        previous_key = self._preview_key
-        previous_labels = self._labels
+        version = object()
+        try:
+            wave = WaveData(audio.samples)
+        except Exception as exc:
+            return False, f"Could not prepare waveform: {exc}"
         self._audio = audio
         self._labels = ()
+        self._before = None
+        self._version = self._saved_version = version
+        self._forget_other_versions()
+        self._waves[version] = wave
         self._revision += 1
-        try:
-            self._rebuild_snapshot()
-        except Exception as exc:
-            self._labels = previous_labels
-            self._audio = previous_audio
-            self._snapshot = previous_snapshot
-            self._preview_key = previous_key
-            self._revision -= 1
-            return False, f"Could not prepare waveform: {exc}"
+        self._rebuild_snapshot()
         self._source = Path(path).resolve()
-        self._version = self._saved_version = object()
         self._saved_labels = ()
         self._history.clear()
         self._noise = None  # a noise profile belongs to the file it was taken from
         self._controls = (1.0, 0.0)
         return True, f"Opened {Path(path).name}"
 
+    def _shown(self) -> State:
+        """What the user sees and hears: the audio, or the one before the last change while comparing."""
+        return self._before if self._before is not None else self._state()
+
+    def _forget_other_versions(self) -> None:
+        for cache in (self._waves, self._spectrograms):
+            for version in [key for key in cache if key is not self._version]:
+                del cache[version]
+
     def _rebuild_snapshot(self) -> None:
-        audio = self._audio
-        if audio is None or audio.samples is None:
+        if self._audio is None:
             self._snapshot = None
             return
-        # Adding a note keeps the audio, so its summary can stay too.
-        known = audio is self._wave_of
-        previous = self._snapshot.wave if known and self._snapshot is not None else None
-        samples = audio.samples[:, None] if audio.samples.ndim == 1 else audio.samples
-        wave = previous if previous is not None else WaveData(samples)
-        self._wave_of = audio
+        shown = self._shown()
+        wave = self._waves.get(shown.version)
+        if wave is None:
+            wave = self._waves[shown.version] = WaveData(shown.samples)
         channels: list[tuple[tuple[float, float], ...]] = []
-        count = min(2048, samples.shape[0])
-        edges = np.linspace(0, samples.shape[0], count + 1, dtype=np.int64)
-        for channel in range(samples.shape[1]):
+        edges = np.linspace(0, wave.frames, min(2048, wave.frames) + 1, dtype=np.int64)
+        for channel in range(wave.samples.shape[1]):
             low, high, rms = wave.columns(channel, edges)
             peaks = np.maximum(np.abs(low), np.abs(high))
             channels.append(tuple(zip(peaks.tolist(), rms.tolist(), strict=True)))
+        rate = int(shown.metadata["sample_rate"])
         self._snapshot = TrackSnapshot(
-            str(audio.metadata.get("filename", "Untitled")), audio.get_duration(),
-            int(audio.metadata["sample_rate"]), samples.shape[1], samples.shape[0],
-            channels[0], self._revision, tuple(channels), self._labels, wave,
+            str(shown.metadata.get("filename", "Untitled")), wave.frames / rate, rate,
+            wave.samples.shape[1], wave.frames, channels[0], self._revision, tuple(channels),
+            shown.labels, wave,
         )
-        self._preview_key = None
+
+    def can_compare(self) -> bool:
+        return self._audio is not None and self._history.has_earlier_audio(self._version)
+
+    def comparing(self) -> bool:
+        return self._before is not None
+
+    def set_compare(self, on: bool) -> None:
+        """Show and play the audio from before its last change. Nothing is undone; export is not affected."""
+        before = self._history.before_last_change(self._state()) if on and self._audio is not None else None
+        if before is None and self._before is None:
+            return
+        self._before = before
+        self._revision += 1
+        self._rebuild_snapshot()
 
     def _range(self, parameters: dict[str, float]) -> tuple[int, int] | None:
         """Sample range of the selection in ``parameters``, or ``None`` for the whole track."""
@@ -171,11 +218,14 @@ class AudioProject:
         end = editing.to_index(parameters["end"], rate, frames)
         return (start, end) if end > start and (start, end) != (0, frames) else None
 
-    def _with_samples(self, samples: NDArray[np.float64]) -> AudioData:
-        assert self._audio is not None
+    def _with_samples(self, samples: NDArray[np.float64],
+                      metadata: dict[str, Any] | None = None) -> AudioData:
+        if metadata is None:
+            assert self._audio is not None
+            metadata = self._audio.metadata
         result = AudioData()
         result.samples = np.asarray(samples, dtype=np.float32)  # effects compute in 64 bits
-        result.metadata = self._audio.metadata.copy()
+        result.metadata = metadata.copy()
         result.metadata["duration"] = result.samples.shape[0] / int(result.metadata["sample_rate"])
         return result
 
@@ -184,20 +234,23 @@ class AudioProject:
         return State(self._audio.samples, self._audio.metadata, self._labels, self._version)
 
     def _restore(self, state: State) -> None:
-        assert self._audio is not None
+        self._before = None
         if state.version is not self._version:  # otherwise only the notes changed
             self._audio = AudioData()
             self._audio.samples = state.samples
             self._audio.metadata = state.metadata
             self._version = state.version
+            self._forget_other_versions()
             self._revision += 1
         self._labels = state.labels
         self._rebuild_snapshot()
 
     def _commit(self, audio: AudioData, labels: tuple[Label, ...] | None = None) -> None:
         before = self._state()
+        self._before = None
         self._audio = audio
         self._version = object()
+        self._forget_other_versions()
         if labels is not None:
             self._labels = labels
         self._history.record(before, self._state())
@@ -231,7 +284,7 @@ class AudioProject:
         if name == "echo" and round(delay * rate) >= end - start:
             return False, "Delay is longer than the selection; nothing to echo."
         # AI models look ahead, so they get context on both sides; filters only need the part before.
-        both_sides = region is not None and (effects.is_ai_effect(name) or name == "ai_declip")
+        both_sides = region is not None and effects.is_ai_effect(name)
         context = round(CONTEXT_SECONDS * rate)
         before = context if region is not None and (name in CONTEXT_EFFECTS or both_sides) else 0
         after = context if both_sides else 0
@@ -241,8 +294,7 @@ class AudioProject:
         try:
             with warnings.catch_warnings(record=True) as notices:
                 warnings.simplefilter("always")
-                ai = effects.is_ai_effect(name) or name == "ai_declip"
-                with interruptible() if ai else nullcontext():
+                with interruptible() if effects.is_ai_effect(name) else nullcontext():
                     output = self._run_effect(name, parameters, source, rate)
                 assert output.samples is not None
                 if resize:
@@ -256,7 +308,7 @@ class AudioProject:
                     raise Cancelled
         except Cancelled:
             return False, "Cancelled."
-        except _Refused as refusal:
+        except EffectRefused as refusal:
             return False, str(refusal)
         except Exception as exc:
             return False, f"{name} failed: {exc}"
@@ -272,7 +324,7 @@ class AudioProject:
 
     def _run_effect(self, name: str, parameters: dict[str, float], source: AudioData,
                     rate: int) -> AudioData:
-        """Run one effect on *source*; raises :class:`_Refused` when it cannot or should not run."""
+        """Run one effect on *source*; raises :class:`EffectRefused` when it cannot or should not run."""
         processor = SignalProcessor(source, protect="keep")
         if name == "gain":
             return processor.adjust_volume(10 ** (parameters["dB"] / 20))
@@ -284,14 +336,14 @@ class AudioProject:
             return processor.classical_denoise()
         if name == "noise_reduce":
             if self._noise is None:
-                raise _Refused("Take a noise profile first: select noise-only audio and "
+                raise EffectRefused("Take a noise profile first: select noise-only audio and "
                                "choose Effects → Get Noise Profile.")
             noise, noise_rate = self._noise
             if noise_rate != rate:
-                raise _Refused("The noise profile has another sample rate; take a new one.")
+                raise EffectRefused("The noise profile has another sample rate; take a new one.")
             assert source.samples is not None
             if noise.shape[1:] != source.samples.shape[1:]:
-                raise _Refused("The noise profile has another channel count; take a new one.")
+                raise EffectRefused("The noise profile has another channel count; take a new one.")
             return processor.classical_denoise(
                 noise, reduction_db=float(parameters.get("reduction_db", 12.0)))
         if name in effects.SPECS:
@@ -300,14 +352,7 @@ class AudioProject:
             if result.shape != source.samples.shape:  # Change Speed and Tempo: check the new length as is
                 processor = SignalProcessor(self._with_samples(result), protect="keep")
             return processor.from_samples(result)
-        if name == "ai_declip":
-            from audamix.ai.audio_ai import shared
-
-            output, message = shared().declip(source)
-            if not output.metadata.get("declipped", False):
-                raise _Refused(message)
-            return output
-        raise _Refused(f"Unknown effect: {name}")
+        raise EffectRefused(f"Unknown effect: {name}")
 
     def _place_resized(self, wet: NDArray[np.float64], start: int, end: int,
                        rate: int) -> tuple[NDArray[np.float64], tuple[int, int] | None, tuple[Label, ...]]:
@@ -341,7 +386,7 @@ class AudioProject:
         # Keep only the selection: drop the context before it and after it.
         wet = processed[start - first : start - first + (end - start)]
         if wet.shape[0] != end - start:
-            raise _Refused(f"{name} changed the length of the selection; nothing was applied.")
+            raise EffectRefused(f"{name} changed the length of the selection; nothing was applied.")
         if name not in EDGE_BLEND_SKIP:
             wet = editing.blend_edges(original[start:end], wet, rate,
                                       fade_in=start > 0, fade_out=end < original.shape[0])
@@ -358,7 +403,7 @@ class AudioProject:
         if peak <= 1.0:
             return result, ""
         if clip_mode == "cancel":
-            raise _Refused(f"{name} would go above full scale; nothing was applied.")
+            raise EffectRefused(f"{name} would go above full scale; nothing was applied.")
         if clip_mode == "scale":
             return result / peak, f"whole track lowered by {20 * np.log10(peak):.1f} dB"
         if region is None:
@@ -382,119 +427,124 @@ class AudioProject:
 
     def edit(self, name: str, parameters: dict[str, float]) -> tuple[bool, str]:
         """Structural edits: cut/copy/paste/delete/trim/silence/fades and generators."""
-        generator = name.startswith("generate_")
-        if self._audio is None or self._audio.samples is None:
-            if not generator:
+        first_track = self._audio is None
+        if first_track:
+            if not name.startswith("generate_"):
                 return False, "Open an audio file first."
-            empty = AudioData()
-            empty.samples = np.zeros(0)
-            empty.metadata = {"filename": "Generated", "sample_rate": 44100, "channels": 1}
-            self._audio = empty
-            self._source = None
-            self._saved_version = None
-            self._saved_labels = ()
-            self._history.clear()
-            self._labels = ()
-            created = True
+            metadata = {"filename": "Generated", "sample_rate": 44100, "channels": 1}
+            state = State(np.zeros(0, dtype=np.float32), metadata, (), object())
         else:
-            created = False
-        samples = self._audio.samples
-        assert samples is not None
-        rate = int(self._audio.metadata["sample_rate"])
-        frames = samples.shape[0]
+            state = self._state()
+        rate, frames = int(state.metadata["sample_rate"]), state.samples.shape[0]
         start = editing.to_index(parameters.get("start", 0.0), rate, frames)
         end = editing.to_index(parameters.get("end", 0.0), rate, frames)
-        has_selection = end > start
-        labels = self._labels
+        work = _Edit(state.samples, state.labels, start, end, rate, parameters)
         try:
             if name == "copy":
-                if not has_selection:
-                    return False, "Select a region to copy."
-                self._clipboard = (samples[start:end].copy(), rate)
-                return True, f"Copied {(end - start) / rate:.2f} s"
-            if name in {"cut", "delete"}:
-                if not has_selection:
-                    return False, f"Select a region to {name}."
-                if end - start >= frames:
-                    return False, "Cannot remove the whole track; close it instead."
-                if name == "cut":
-                    self._clipboard = (samples[start:end].copy(), rate)
-                result = editing.smooth_join(editing.delete_range(samples, start, end), start, rate)
-                labels = _remap_after_delete(labels, start / rate, end / rate)
-                message = f"{name.capitalize()} {(end - start) / rate:.2f} s"
-            elif name == "trim":
-                if not has_selection:
-                    return False, "Select the region to keep."
-                result = editing.keep_range(samples, start, end)
-                labels = _remap_after_delete(labels, end / rate, frames / rate)
-                labels = _remap_after_delete(labels, 0.0, start / rate)
-                message = "Trimmed to selection"
-            elif name == "silence":
-                if not has_selection:
-                    return False, "Select a region to silence."
-                result = editing.silence_range(samples, start, end)
-                for edge in (start, end):  # the edges of the silenced region would click otherwise
-                    result = editing.smooth_join(result, edge, rate)
-                message = "Silenced selection"
-            elif name in {"fade_in", "fade_out"}:
-                if not has_selection:
-                    return False, "Select a region to fade."
-                result = editing.fade_range(samples, start, end, name.removeprefix("fade_"))
-                message = f"Applied {name.replace('_', ' ')}"
-            elif name == "paste" or generator:
-                result, labels, message = self._insert(name, parameters, samples, labels, (start, end), rate)
-            else:
-                return False, f"Unknown edit: {name}"
-        except _Refused as refusal:
+                return True, self._copy(work)
+            result, labels, message = self._run_edit(name, work)
+        except EffectRefused as refusal:
             return False, str(refusal)
         except Exception as exc:
-            if created:
-                self._audio = None
             return False, f"{name} failed: {exc}"
-        output = self._with_samples(result)
-        if created:
-            # A generated track starts a new project; the empty placeholder is not an undo step.
-            self._audio = output
-            self._version = object()
-            self._revision += 1
-            self._controls = (1.0, 0.0)
-            self._rebuild_snapshot()
+        output = self._with_samples(result, state.metadata)
+        if first_track:
+            self._start_project(output)
         else:
             self._commit(output, labels)
         return True, message
 
-    def _insert(self, name: str, parameters: dict[str, float], samples: NDArray[np.float64],
-                labels: tuple[Label, ...], selection: tuple[int, int],
-                rate: int) -> tuple[NDArray[np.float64], tuple[Label, ...], str]:
-        """Paste the clipboard or insert a generated clip, replacing the selection if there is one."""
-        start, end = selection
-        frames = samples.shape[0]
-        channels = 1 if samples.ndim == 1 else samples.shape[1]
-        has_selection = end > start
+    def _start_project(self, audio: AudioData) -> None:
+        """A generated track starts a new project: nothing to undo and nothing saved yet."""
+        self.close()
+        self._audio = audio
+        self._revision += 1
+        self._controls = (1.0, 0.0)
+        self._rebuild_snapshot()
+
+    def _run_edit(self, name: str, work: _Edit) -> _EditResult:
+        if name in {"cut", "delete"}:
+            return self._remove(name, work)
+        if name == "trim":
+            return self._trim(work)
+        if name == "silence":
+            return self._silence(work)
+        if name in {"fade_in", "fade_out"}:
+            return self._fade(name, work)
+        if name == "paste":
+            return self._paste(work)
         if name.startswith("generate_"):
-            clip = editing.generate(
-                name.removeprefix("generate_"), rate, channels, parameters["duration"],
-                parameters.get("frequency", 440.0), parameters.get("amplitude", 0.5),
-                tuple(editing.NOISE_TYPES)[int(parameters.get("noise_type", 0))],
-            )
-            message = f"Generated {name.removeprefix('generate_')}"
+            return self._generate(name.removeprefix("generate_"), work)
+        raise EffectRefused(f"Unknown edit: {name}")
+
+    def _copy(self, work: _Edit) -> str:
+        work.need_selection("Select a region to copy.")
+        self._clipboard = (work.samples[work.start:work.end].copy(), work.rate)
+        return f"Copied {work.seconds:.2f} s"
+
+    def _remove(self, name: str, work: _Edit) -> _EditResult:
+        work.need_selection(f"Select a region to {name}.")
+        if work.end - work.start >= work.samples.shape[0]:
+            raise EffectRefused("Cannot remove the whole track; close it instead.")
+        if name == "cut":
+            self._copy(work)
+        result = editing.delete_range(work.samples, work.start, work.end)
+        labels = _remap_after_delete(work.labels, work.start / work.rate, work.end / work.rate)
+        return (editing.smooth_join(result, work.start, work.rate), labels,
+                f"{name.capitalize()} {work.seconds:.2f} s")
+
+    @staticmethod
+    def _trim(work: _Edit) -> _EditResult:
+        work.need_selection("Select the region to keep.")
+        labels = _remap_after_delete(work.labels, work.end / work.rate, work.samples.shape[0] / work.rate)
+        labels = _remap_after_delete(labels, 0.0, work.start / work.rate)
+        return editing.keep_range(work.samples, work.start, work.end), labels, "Trimmed to selection"
+
+    @staticmethod
+    def _silence(work: _Edit) -> _EditResult:
+        work.need_selection("Select a region to silence.")
+        result = editing.silence_range(work.samples, work.start, work.end)
+        for edge in (work.start, work.end):  # the edges of the silenced region would click otherwise
+            result = editing.smooth_join(result, edge, work.rate)
+        return result, work.labels, "Silenced selection"
+
+    @staticmethod
+    def _fade(name: str, work: _Edit) -> _EditResult:
+        work.need_selection("Select a region to fade.")
+        result = editing.fade_range(work.samples, work.start, work.end, name.removeprefix("fade_"))
+        return result, work.labels, f"Applied {name.replace('_', ' ')}"
+
+    def _paste(self, work: _Edit) -> _EditResult:
+        if self._clipboard is None:
+            raise EffectRefused("Clipboard is empty.")
+        clip = editing.match_clip(self._clipboard[0], self._clipboard[1], work.rate, work.channels)
+        return (*self._insert(clip, work), f"Pasted {clip.shape[0] / work.rate:.2f} s")
+
+    def _generate(self, kind: str, work: _Edit) -> _EditResult:
+        parameters = work.parameters
+        clip = editing.generate(
+            kind, work.rate, work.channels, parameters["duration"],
+            parameters.get("frequency", 440.0), parameters.get("amplitude", 0.5),
+            tuple(editing.NOISE_TYPES)[int(parameters.get("noise_type", 0))],
+        )
+        return (*self._insert(clip, work), f"Generated {kind}")
+
+    @staticmethod
+    def _insert(clip: NDArray[np.float64], work: _Edit) -> tuple[NDArray[np.float64], tuple[Label, ...]]:
+        """Insert a clip at the cursor, or in place of the selection if there is one."""
+        rate, frames = work.rate, work.samples.shape[0]
+        base, labels, at = work.samples, work.labels, work.start
+        if not work.has_selection:
+            at = editing.to_index(work.parameters.get("at", 0.0), rate, frames)
+        elif work.end - work.start < frames:
+            base = editing.delete_range(base, work.start, work.end)
+            labels = _remap_after_delete(labels, work.start / rate, work.end / rate)
         else:
-            if self._clipboard is None:
-                raise _Refused("Clipboard is empty.")
-            clip = editing.match_clip(self._clipboard[0], self._clipboard[1], rate, channels)
-            message = f"Pasted {clip.shape[0] / rate:.2f} s"
-        at = start if has_selection else editing.to_index(parameters.get("at", 0.0), rate, frames)
-        base = samples
-        if has_selection and end - start < frames:
-            base = editing.delete_range(samples, start, end)
-            labels = _remap_after_delete(labels, start / rate, end / rate)
-        elif has_selection:
-            base, at = samples[:0], 0
-            labels = ()
+            base, labels, at = base[:0], (), 0
         result = editing.insert_clip(base, at, clip)
         for seam in (at, at + clip.shape[0]):  # both ends of the inserted clip
             result = editing.smooth_join(result, seam, rate)
-        return result, _remap_after_insert(labels, at / rate, clip.shape[0] / rate), message
+        return result, _remap_after_insert(labels, at / rate, clip.shape[0] / rate)
 
     def add_label(self, start: float, end: float, text: str) -> None:
         if self._audio is None:
@@ -530,10 +580,10 @@ class AudioProject:
         if self._audio is None or self._audio.samples is None:
             return False, "Open an audio file first."
         rate = int(self._audio.metadata["sample_rate"])
-        frames = self._audio.samples.shape[0]
-        a = editing.to_index(start, rate, frames)
-        b = editing.to_index(end, rate, frames)
-        data = self._audio.samples[a:b] if b > a else self._audio.samples
+        samples = self._shown().samples
+        a = editing.to_index(start, rate, samples.shape[0])
+        b = editing.to_index(end, rate, samples.shape[0])
+        data = samples[a:b] if b > a else samples
         try:
             return True, editing.analyze(data, rate)
         except ValueError as exc:
@@ -541,19 +591,20 @@ class AudioProject:
 
     def spectrogram(self) -> tuple[NDArray[np.uint8], ...] | None:
         """One spectrogram image per channel, top to bottom in channel order."""
-        if self._audio is None or self._audio.samples is None:
+        if self._audio is None:
             return None
-        if self._spectrogram is None or self._spectrogram[0] != self._revision:
-            images = editing.spectrogram_channels(self._audio.samples,
-                                                  int(self._audio.metadata["sample_rate"]))
-            self._spectrogram = (self._revision, tuple(images))
-        return self._spectrogram[1]
+        shown = self._shown()
+        images = self._spectrograms.get(shown.version)
+        if images is None:
+            images = tuple(editing.spectrogram_channels(shown.samples, int(shown.metadata["sample_rate"])))
+            self._spectrograms[shown.version] = images
+        return images
 
     def level_at(self, seconds: float) -> tuple[float, ...]:
         """Peak level per channel (after Gain/Pan) in a 50 ms window starting at *seconds*."""
-        if self._audio is None or self._audio.samples is None:
+        if self._audio is None:
             return ()
-        samples = self._audio.samples
+        samples = self._shown().samples
         rate = int(self._audio.metadata["sample_rate"])
         a = editing.to_index(seconds, rate, samples.shape[0])
         window = samples[a:a + max(1, rate // 20)]
@@ -586,11 +637,9 @@ class AudioProject:
     def can_paste(self) -> bool:
         return self._clipboard is not None
 
-    def _render(self) -> AudioData:
-        if self._audio is None or self._audio.samples is None:
-            raise ValueError("No audio loaded")
+    def _render(self, state: State) -> AudioData:
         gain, pan = self._controls
-        samples = np.asarray(self._audio.samples, dtype=np.float64).copy()
+        samples = np.array(state.samples, dtype=np.float64)
         samples *= gain
         if samples.ndim == 2 and samples.shape[1] == 2:
             samples[:, 0] *= min(1.0, 1.0 - pan)
@@ -598,7 +647,7 @@ class AudioProject:
         samples = np.clip(samples, -1.0, 1.0)
         result = AudioData()
         result.samples = samples
-        result.metadata = self._audio.metadata.copy()
+        result.metadata = state.metadata.copy()
         return result
 
     def tags(self) -> dict[str, str]:
@@ -612,7 +661,7 @@ class AudioProject:
         options = options or ExportOptions()
         message = f"Exported {Path(path).name}"
         try:
-            audio = self._render()
+            audio = self._render(self._state())
             assert audio.samples is not None
             rate = int(audio.metadata["sample_rate"])
             audio.samples = editing.convert_format(audio.samples, rate, options.sample_rate, options.channels)
@@ -637,24 +686,25 @@ class AudioProject:
         self._history.set_limit(steps)
 
     def set_controls(self, gain: float, pan: float) -> None:
-        controls = (gain, pan)
-        if controls != self._controls:
-            self._controls = controls
-            self._preview_key = None
+        self._controls = (gain, pan)
 
     def preview_path(self) -> str:
         if self._audio is None:
             return ""
         if self._preview_dir is None:
             self._preview_dir = tempfile.TemporaryDirectory(prefix="audamix-preview-")
-        key = (self._revision, self._controls)
-        if key != self._preview_key:
-            number = len(list(Path(self._preview_dir.name).iterdir()))
-            path = Path(self._preview_dir.name) / f"preview-{self._revision}-{number}.wav"
-            self._render().save(str(path), format="WAV")
-            self._preview_file = str(path)
-            self._preview_key = key
-        return self._preview_file
+        shown = self._shown()
+        key = (shown.version, self._controls)
+        if key not in self._previews:
+            while len(self._previews) >= 2:  # enough to switch between before and after at once
+                oldest = self._previews.pop(next(iter(self._previews)))
+                with suppress(OSError):  # Windows does not delete a file that is still being played
+                    oldest.unlink(missing_ok=True)
+            self._preview_count += 1
+            path = Path(self._preview_dir.name) / f"preview-{self._preview_count}.wav"
+            self._render(shown).save(str(path), format="WAV")
+            self._previews[key] = path
+        return str(self._previews[key])
 
     def unsaved(self) -> tuple[str, ...]:
         """What would be lost now: ``"audio"``, ``"notes"``, both or nothing. Undoing everything clears it."""
@@ -669,16 +719,16 @@ class AudioProject:
 
     def close(self) -> None:
         self._audio = None
-        self._wave_of = None
+        self._before = None
+        self._version = object()
+        self._forget_other_versions()
+        self._previews.clear()
         self._saved_version = None
         self._saved_labels = ()
         self._source = None
         self._history.clear()
         self._labels = ()
-        self._spectrogram = None
         self._snapshot = None
-        self._preview_key = None
-        self._preview_file = ""
         if self._preview_dir is not None:
             self._preview_dir.cleanup()
             self._preview_dir = None

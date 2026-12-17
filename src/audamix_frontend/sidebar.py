@@ -229,7 +229,6 @@ def build_sidebar(commands: dict[str, QAction], theme: str) -> tuple[QWidget, li
         groups: dict[str, list[str]] = {}
         for name, spec in SPECS.items():
             groups.setdefault(spec.group, []).append(name)
-        groups[AI_GROUP].append("ai_declip")  # own backend path, not in SPECS
         groups["Volume and Compression"].remove("loudness_normalize")  # shares the Normalize button
         for group, names in groups.items():
             _effect_section(layout, "AI repair" if group == AI_GROUP else group,
