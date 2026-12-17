@@ -9,6 +9,7 @@ from numpy.typing import NDArray
 from PySide6.QtCore import QPoint, QRectF, QSignalBlocker, Qt, Signal, Slot
 from PySide6.QtGui import (
     QColor,
+    QFont,
     QImage,
     QMouseEvent,
     QPainter,
@@ -70,6 +71,18 @@ class ViewState:
         self.offset = max(0.0, start)
 
 
+def _sharp_pixmap(widget: QWidget, background: QColor) -> QPixmap:
+    """A pixmap with the size of *widget* in real screen pixels.
+
+    Without the pixel ratio, Qt stretches the picture on a scaled display and the text gets blurry.
+    """
+    ratio = widget.devicePixelRatioF()
+    pixmap = QPixmap(math.ceil(widget.width() * ratio), math.ceil(widget.height() * ratio))
+    pixmap.setDevicePixelRatio(ratio)
+    pixmap.fill(background)
+    return pixmap
+
+
 AXIS_WIDTH = 34  # left margin of the waveform that holds the +1/−1 labels
 EDGE_GRAB_PIXELS = 6
 
@@ -109,10 +122,12 @@ class TimelineRuler(QWidget):
     def rebuild(self) -> None:
         if self.width() <= 0 or self.height() <= 0:
             return
-        self._cache = QPixmap(self.size())
-        self._cache.fill(color(self.theme, "ruler"))
+        self._cache = _sharp_pixmap(self, color(self.theme, "ruler"))
         painter = QPainter(self._cache)
-        painter.setPen(color(self.theme, "text"))
+        font = painter.font()
+        font.setFeature(QFont.Tag("tnum"), 1)  # digits of equal width, so all labels line up
+        painter.setFont(font)
+        tick_pen, text_pen = QPen(color(self.theme, "muted")), QPen(color(self.theme, "text"))
         target_pixels = 85
         rough = self.view.seconds_per_pixel * target_pixels
         power = 10 ** math.floor(math.log10(max(rough, 0.001)))
@@ -121,7 +136,9 @@ class TimelineRuler(QWidget):
         tick = first
         while tick <= self.view.time_at(self.width() - AXIS_WIDTH):
             x = round(self.view.x_at(tick)) + AXIS_WIDTH
+            painter.setPen(tick_pen)
             painter.drawLine(x, 20, x, 30)
+            painter.setPen(text_pen)
             label = f"{tick:.1f}s" if step < 1 else f"{int(tick // 60):02d}:{int(tick % 60):02d}"
             painter.drawText(x + 3, 15, label)
             tick += step
@@ -134,6 +151,8 @@ class TimelineRuler(QWidget):
 
     def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802
         del event
+        if self._cache.devicePixelRatio() != self.devicePixelRatioF():  # moved to another screen
+            self.rebuild()
         painter = QPainter(self)
         painter.drawPixmap(0, 0, self._cache)
         start, end = self.selection
@@ -276,8 +295,7 @@ class WaveformView(QWidget):
     def rebuild(self) -> None:
         if self.width() <= 0 or self.height() <= 0:
             return
-        self._cache = QPixmap(self.size())
-        self._cache.fill(color(self.theme, "background"))
+        self._cache = _sharp_pixmap(self, color(self.theme, "background"))
         painter = QPainter(self._cache)
         painter.setPen(QPen(color(self.theme, "border")))
         painter.drawRect(self.rect().adjusted(0, 0, -1, -1))
@@ -361,6 +379,8 @@ class WaveformView(QWidget):
 
     def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802
         del event
+        if self._cache.devicePixelRatio() != self.devicePixelRatioF():  # moved to another screen
+            self.rebuild()
         painter = QPainter(self)
         painter.drawPixmap(0, 0, self._cache)
         if self.track is None:
