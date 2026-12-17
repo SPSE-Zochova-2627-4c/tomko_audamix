@@ -5,7 +5,7 @@ Implementované z pôvodného zoznamu: strih (Cut/Delete/Trim), Copy/Paste, Sile
 | Funkcia | Dôvod |
 |---|---|
 | Viac stôp, MIDI | Dátový model GUI uchováva jednu audio stopu; MIDI nie je v `SPEC.md`. |
-| Nahrávanie, vstupné zariadenia a recording meter | Nahrávanie je v `SPEC.md` budúce rozšírenie; chýba capture vrstva. |
+| Nahrávanie počas prehrávania (overdub) | Nahrávanie z mikrofónu existuje, ale nová nahrávka sa vkladá do jedinej stopy, nie popri nej. |
 | Envelope/draw nástroj | Nahradený Fade In/Out; voľné kreslenie obálky ani vzoriek nie je implementované. |
 | Paulstretch, Truncate Silence, Repeat | Zatiaľ nepridané; Change Speed, Tempo a Pitch už existujú (15. 12. 2026). |
 | Plugin manager, macros, scripting | Špecifikácia neobsahuje pluginový ani automatizačný systém. |

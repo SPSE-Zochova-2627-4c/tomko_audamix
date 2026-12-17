@@ -447,15 +447,35 @@ class AudioProject:
             return False, str(refusal)
         except Exception as exc:
             return False, f"{name} failed: {exc}"
-        output = self._with_samples(result, state.metadata)
-        if first_track:
-            self._start_project(output)
-        else:
-            self._commit(output, labels)
+        self._finish_edit(self._with_samples(result, state.metadata), labels)
         return True, message
 
+    def add_recording(self, samples: NDArray[np.floating[Any]], rate: int, at: float) -> tuple[bool, str]:
+        """Insert a recording at *at* seconds as one undo step, or start a new track with it."""
+        if self._audio is None:
+            channels = 1 if samples.ndim == 1 else samples.shape[1]
+            metadata = {"filename": "Recording", "sample_rate": rate, "channels": channels}
+            state = State(samples[:0], metadata, (), object())
+        else:
+            state = self._state()
+        target = int(state.metadata["sample_rate"])
+        work = _Edit(state.samples, state.labels, 0, 0, target, {"at": at})
+        try:
+            clip = editing.match_clip(samples, rate, target, work.channels)
+            result, labels = self._insert(clip, work)
+        except Exception as exc:
+            return False, f"Could not add the recording: {exc}"
+        self._finish_edit(self._with_samples(result, state.metadata), labels)
+        return True, f"Recorded {samples.shape[0] / rate:.1f} s"
+
+    def _finish_edit(self, audio: AudioData, labels: tuple[Label, ...]) -> None:
+        if self._audio is None:
+            self._start_project(audio)
+        else:
+            self._commit(audio, labels)
+
     def _start_project(self, audio: AudioData) -> None:
-        """A generated track starts a new project: nothing to undo and nothing saved yet."""
+        """A generated or recorded track starts a new project: nothing to undo and nothing saved yet."""
         self.close()
         self._audio = audio
         self._revision += 1

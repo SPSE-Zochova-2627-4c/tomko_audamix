@@ -4,7 +4,7 @@ Pôvodné zadanie frontendu obsahovalo prázdne sekcie pre kontext, špecifikác
 
 - Aplikácia má jednu lokálnu mono alebo stereo stopu. Viacstopový model neexistuje.
 - `python audamix.py` z koreňa repozitára je hlavný vstupný bod. Závislosti sa inštalujú z `audamix/requirements.txt`; nie je potrebné inštalovať projekt ako balík.
-- GUI ponúka Open, Save as new file, Play/Pause/Stop, presun na začiatok/koniec, výber kurzorom a myšou, zoom (aj frekvenčný pri spektrograme), Volume a Balance, efekty, AI efekty, Undo/Redo, labely, tmavú a svetlú tému a nastavenia. Okno nemá menu: akcie sú v paneli s ikonami a v postrannom paneli s kartami v jednoduchom jazyku (rozhodnutie z 15. 12. 2026, rozhranie pre začiatočníkov).
+- GUI ponúka Open, Save as new file, Play/Pause/Stop, nahrávanie z mikrofónu, presun na začiatok/koniec, výber kurzorom a myšou, zoom (aj frekvenčný pri spektrograme), Volume a Balance, efekty, AI efekty, Undo/Redo, labely, tmavú a svetlú tému a nastavenia. Okno nemá menu: akcie sú v paneli s ikonami a v postrannom paneli s kartami v jednoduchom jazyku (rozhodnutie z 15. 12. 2026, rozhranie pre začiatočníkov).
 - Efekty sa aplikujú na označený úsek, alebo na celú stopu, ak nie je nič označené. Efekt, ktorý by zmenil dĺžku výberu, sa neaplikuje.
 - Priebeh počíta najviac 2048 peak/RMS blokov na kanál pri načítaní alebo úprave. Je to kompromis medzi detailom a rýchlosťou kreslenia.
 - Náhľad sa pri prehrávaní renderuje ako dočasný WAV. Volume (násobok 0 až 2) a Balance ovplyvňujú náhľad aj export. Mute a Solo boli odstránené, pretože pri jednej stope nedávajú zmysel (Solo nič nemenilo a Mute je to isté ako hlasitosť 0).

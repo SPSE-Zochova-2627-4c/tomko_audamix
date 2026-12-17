@@ -824,7 +824,7 @@ class LevelMeter(QWidget):
         self.levels: list[float] = [0.0, 0.0]
         self.held: list[float] = [0.0, 0.0]
         self.setFixedSize(130, 28)
-        self.setToolTip("Playback level (dBFS)")
+        self.setToolTip("Playback or microphone level (dBFS)")
 
     def set_theme(self, theme: str) -> None:
         self.theme = theme

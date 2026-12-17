@@ -15,6 +15,7 @@ from .theme import color
 # (icon, plain-language tooltip) per action name; None draws a gap between groups.
 GROUPS: tuple[tuple[tuple[str, str], ...], ...] = (
     (("skip_start", "Go to the start"), ("play", "Play"), ("pause", "Pause"), ("stop", "Stop"),
+     ("record", "Record from the microphone"),
      ("skip_end", "Go to the end"), ("loop", "Repeat")),
     (("cut", "Cut the selection"), ("copy", "Copy the selection"), ("paste", "Paste at the cursor"),
      ("delete", "Delete the selection"), ("trim", "Keep only the selection"),
@@ -27,12 +28,13 @@ GROUPS: tuple[tuple[tuple[str, str], ...], ...] = (
 # Primitives on a 24x24 grid: ("p", points) polygon, ("l", points) polyline, ("r", x, y, w, h, radius),
 # ("e", x, y, w, h) ellipse, ("a", x, y, w, h, start, span) arc, ("s", x1, y1, x2, y2) line.
 Prim = tuple[Any, ...]
-FILLED = {"play", "pause", "stop", "skip_start", "skip_end"}
+FILLED = {"record", "play", "pause", "stop", "skip_start", "skip_end"}
 MIRRORED = {"fade_out": "fade_in", "redo": "undo"}
 SHAPES: dict[str, list[Prim]] = {
     "play": [("p", [(7, 4), (20, 12), (7, 20)])],
     "pause": [("r", 6, 4, 4, 16, 1), ("r", 14, 4, 4, 16, 1)],
     "stop": [("r", 5, 5, 14, 14, 2)],
+    "record": [("e", 5, 5, 14, 14)],
     "skip_start": [("r", 4, 5, 3, 14, 0), ("p", [(20, 5), (20, 19), (9, 12)])],
     "skip_end": [("r", 17, 5, 3, 14, 0), ("p", [(4, 5), (4, 19), (15, 12)])],
     "loop": [("a", 4, 4, 16, 16, 40, 280), ("p", [(21, 3), (21, 9), (15, 8)])],
@@ -104,7 +106,7 @@ def make_icon(name: str, theme: str, size: int = 22) -> QIcon:
     icon = QIcon()
     white = QColor("#ffffff")
     solid = name == "play"  # sits on the gradient button, so it is white in every theme
-    normal = white if solid else color(theme, "text")
+    normal = white if solid else color(theme, "track_end" if name == "record" else "text")
     icon.addPixmap(_render(name, normal, size), QIcon.Mode.Normal, QIcon.State.Off)
     icon.addPixmap(_render(name, white, size), QIcon.Mode.Normal, QIcon.State.On)
     icon.addPixmap(_render(name, color(theme, "muted"), size), QIcon.Mode.Disabled)

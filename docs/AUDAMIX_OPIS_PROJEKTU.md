@@ -137,7 +137,7 @@ Audamix dokáže načítať a uložiť bežné audio formáty, upraviť označen
 ### 5.2 Obmedzenia
 
 - Pracuje iba s jednou stopou; viacstopová úprava a MIDI nie sú implementované.
-- Nahrávanie zo vstupného zariadenia nie je implementované.
+- Pri nahrávaní z mikrofónu sa existujúca stopa neprehráva, nahrávka sa vloží na kurzor.
 - Efekty, ktoré menia dĺžku (zmena tempa alebo výšky tónu, časový strih), nie sú implementované.
 - Peaking filter je rezonančný, nejde o plnohodnotný parametrický EQ s nastaviteľným ziskom.
 - Klasické odšumenie bez profilu šumu je jednoduché a nie je náhradou za produkčný odšumovač.

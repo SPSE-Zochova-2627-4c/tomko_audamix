@@ -256,10 +256,10 @@ UNDO_CHOICES = (10, 20, 50, 100)
 
 
 class PreferencesDialog(QDialog):
-    """Theme, output device, default export format and the About box."""
+    """Theme, output device, microphone, default export format and the About box."""
 
     def __init__(self, theme: str, device_id: str, export_format: str, ai_speed: str = "Fast",
-                 undo_steps: int = 20, parent: QWidget | None = None) -> None:
+                 undo_steps: int = 20, parent: QWidget | None = None, input_id: str = "") -> None:
         super().__init__(parent)
         self.setWindowTitle("Settings")
         layout = QVBoxLayout(self)
@@ -276,6 +276,14 @@ class PreferencesDialog(QDialog):
         index = self.device.findData(device_id)
         self.device.setCurrentIndex(max(0, index))
         form.addRow("Output device", self.device)
+        self.microphone = QComboBox(self)
+        self.microphone.addItem("System default", "")
+        for item in QMediaDevices.audioInputs():
+            self.microphone.addItem(item.description(), device_key(item))
+        if input_id and self.microphone.findData(input_id) < 0:  # keep the choice while it is unplugged
+            self.microphone.addItem("Chosen microphone (not connected)", input_id)
+        self.microphone.setCurrentIndex(max(0, self.microphone.findData(input_id)))
+        form.addRow("Microphone", self.microphone)
         self.export_format = QComboBox(self)
         self.export_format.addItems(EXPORT_FORMATS)
         self.export_format.setCurrentText(export_format if export_format in EXPORT_FORMATS else "WAV")

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 from typing import cast
 
@@ -38,8 +39,9 @@ from .dialogs import (
     format_statistics,
 )
 from .export_dialog import ExportDialog
-from .model import SUPPORTED_AUDIO_FILTER, ProjectModel, Transport
+from .model import SUPPORTED_AUDIO_FILTER, ProjectModel, TrackSnapshot, Transport
 from .real_backend import AudioProject, AudioTransport
+from .recorder import Recorder
 from .sidebar import bind, build_sidebar
 from .theme import apply_theme
 from .toolbar import build_toolbar
@@ -57,6 +59,7 @@ from .widgets import (
 SELECTION_EDITS = ("cut", "copy", "delete", "trim", "silence", "fade_in", "fade_out")
 EFFECT_NAMES = ("gain", "lowpass", "highpass", "bandpass", "classical_denoise", "noise_profile",
                 "noise_reduce", *EFFECT_SPECS)
+LIVE_SECONDS = 10.0  # how much of a running recording is visible
 GENERATORS = ("tone", "silence", "noise")
 
 
@@ -96,6 +99,10 @@ class MainWindow(QMainWindow):
         self._was_playing = False
         self._loop_once = False
         self._user_stopped = True
+        self.recorder = Recorder(self)
+        self._record_at = 0.0
+        self._recorded_peak = 0.0
+        self.microphone = str(self.settings.value("microphone", ""))
         self.output_device = str(self.settings.value("output_device", ""))
         self.export_format = str(self.settings.value("export_format", "WAV"))
         self.ai_speed = str(self.settings.value("ai_speed", "Fast"))
@@ -197,6 +204,7 @@ class MainWindow(QMainWindow):
         self._action("select_to_end", "Selection to End", "Shift+End").triggered.connect(self._select_to_end)
         self._action("pause", "Pause", "P").triggered.connect(self._pause)
         self._action("stop", "Stop").triggered.connect(self._stop)
+        self._action("record", "Record", "R", checkable=True).triggered.connect(self._record)
         self._action("skip_start", "Skip to Start", "Home").triggered.connect(self._skip_start)
         self._action("skip_end", "Skip to End", "End").triggered.connect(self._skip_end)
         self._action("close_track", "Close Track").triggered.connect(self._close_track)
@@ -306,7 +314,7 @@ class MainWindow(QMainWindow):
         empty = QVBoxLayout(self.empty_state)
         empty.addStretch()
         for text, name in (("Drop an audio file here", "emptyTitle"),
-                           ("or press the button to choose one", "muted")):
+                           ("or press the button to choose one, or press R to record", "muted")):
             line = QLabel(text, self.empty_state)
             line.setObjectName(name)
             line.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -322,16 +330,18 @@ class MainWindow(QMainWindow):
         track = self.project.snapshot()
         loaded = track is not None
         comparing = self.project.comparing()
+        recording = self.recorder.is_recording()
         # The next step is the bright one: open a file first, then save the result.
         for button, bright in ((self.open_button, not loaded), (self.save_button, loaded)):
             button.setObjectName("primary" if bright else "")
             button.style().unpolish(button)
             button.style().polish(button)
-        spectrogram_on = loaded and self.commands["spectrogram"].isChecked()
+        spectrogram_on = loaded and not recording and self.commands["spectrogram"].isChecked()
         self.waveform.set_spectrogram(self.project.spectrogram() if spectrogram_on else None)
-        self.waveform.set_track(track)
-        self.label_track.set_labels(track.labels if track else ())
-        self.track_name.setText(track.name if track else "No track")
+        if not recording:  # otherwise _show_recording draws what the microphone hears
+            self.waveform.set_track(track)
+        self.label_track.set_labels(track.labels if track and not recording else ())
+        self.track_name.setText("New recording" if recording else track.name if track else "No track")
         self.track_info.setText(
             f"{track.duration:.1f} s" + (" · before the last change" if comparing else
                                          " · not saved" if self.project.unsaved() else "") if track else ""
@@ -339,15 +349,15 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"{track.name}[*] - Audamix" if track else "Audamix")
         self.setWindowModified(bool(self.project.unsaved()))
         self.rate_label.setText(f"{track.sample_rate:,} Hz · {track.channels} ch" if track else "No project")
-        self.empty_state.setVisible(not loaded)
+        self.empty_state.setVisible(not loaded and not recording)
         for name in ("export", "select_all", "clear_selection", "play", "loop_play", "pause", "stop",
                      "cursor_left", "cursor_right", "extend_left", "extend_right", "contract_left",
                      "contract_right", "select_to_start", "select_to_end",
                      "skip_start", "skip_end", "close_track",
                      *EFFECT_NAMES, "zoom_in", "zoom_out", "fit_project"):
             self.commands[name].setEnabled(loaded)
-        self.gain_slider.setEnabled(loaded and self._effect_thread is None)
-        self.pan_slider.setEnabled(loaded and self._effect_thread is None)
+        self.gain_slider.setEnabled(loaded and self._effect_thread is None and not recording)
+        self.pan_slider.setEnabled(loaded and self._effect_thread is None and not recording)
         self.commands["fit_selection"].setEnabled(loaded and self.selection[1] > self.selection[0])
         self.commands["undo"].setEnabled(self.project.can_undo())
         self.commands["redo"].setEnabled(self.project.can_redo())
@@ -361,10 +371,18 @@ class MainWindow(QMainWindow):
             for name in ("open", "export", "undo", "redo", "play", "loop_play", "pause", "stop",
                          "close_track", *EFFECT_NAMES):
                 self.commands[name].setEnabled(False)
+        self.commands["record"].setEnabled(self._effect_thread is None and not comparing)
+        self.commands["record"].setChecked(recording)
+        if recording:
+            for name in ("open", "export", "undo", "redo", "compare", "play", "loop_play", "pause",
+                         "skip_start", "skip_end", "close_track", *EFFECT_NAMES):
+                self.commands[name].setEnabled(False)
+            self.commands["stop"].setEnabled(True)
+            self._show_recording()
 
     def _update_edit_actions(self) -> None:
         loaded = self.project.snapshot() is not None
-        running = self._effect_thread is not None
+        running = self._effect_thread is not None or self.recorder.is_recording()
         busy = running or self.project.comparing()
         has_selection = self.selection[1] > self.selection[0]
         for name in SELECTION_EDITS:
@@ -413,6 +431,9 @@ class MainWindow(QMainWindow):
         event.acceptProposedAction()
 
     def open_path(self, path: str) -> None:
+        if self.recorder.is_recording():
+            self.statusBar().showMessage("Stop the recording before opening a file")
+            return
         if self._effect_thread is not None or not self._may_discard():
             return
         self.transport.load("")
@@ -635,7 +656,7 @@ class MainWindow(QMainWindow):
     def _preferences(self, checked: bool = False) -> None:
         del checked
         dialog = PreferencesDialog(self.theme, self.output_device, self.export_format, self.ai_speed,
-                                   self.undo_steps, self)
+                                   self.undo_steps, self, self.microphone)
         if dialog.exec() != PreferencesDialog.DialogCode.Accepted:
             return
         self.export_format = dialog.export_format.currentText()
@@ -646,6 +667,8 @@ class MainWindow(QMainWindow):
         self.settings.setValue("undo_steps", self.undo_steps)
         self.project.set_undo_limit(self.undo_steps)
         self._set_output_device(str(dialog.device.currentData()))
+        self.microphone = str(dialog.microphone.currentData())
+        self.settings.setValue("microphone", self.microphone)
         if dialog.theme.currentText() != self.theme:
             self.commands["light_theme"].setChecked(dialog.theme.currentText() == "light")
             self._toggle_theme(self.commands["light_theme"].isChecked())
@@ -896,6 +919,9 @@ class MainWindow(QMainWindow):
     @Slot(bool)
     def _stop(self, checked: bool = False) -> None:
         del checked
+        if self.recorder.is_recording():
+            self._finish_recording()
+            return
         self._user_stopped = True
         self._loop_once = False
         self.transport.stop()
@@ -911,8 +937,91 @@ class MainWindow(QMainWindow):
         del checked
         self._skip(self.view.duration)
 
+    @Slot(bool)
+    def _record(self, checked: bool = False) -> None:
+        """Start recording, or stop it and put the sound into the track."""
+        del checked
+        if self.recorder.is_recording():
+            self._finish_recording()
+            return
+        self._stop()
+        # After the selection, not over it: the last take stays selected, so the next one follows it.
+        self._record_at = self.selection[1]
+        self._recorded_peak = 0.0
+        ok, message = self.recorder.start(self.microphone)
+        if ok:
+            self.view.duration = LIVE_SECONDS
+            self.view.offset = 0.0
+            # Whole samples per pixel: the picture then scrolls without changing its shape.
+            samples = max(1, round(LIVE_SECONDS * self.recorder.rate / max(1, self._time_width())))
+            self.view.seconds_per_pixel = samples / self.recorder.rate
+            self._set_selection(0.0, 0.0)
+            self.waveform.reset_vertical()
+        self._refresh()
+        self.statusBar().showMessage(message + ". Press R or Stop to finish." if ok else message)
+        if not ok:
+            QMessageBox.warning(self, "Recording failed", message)
+
+    def _show_recording(self) -> None:
+        """Draw the recording so far in place of the track, with its newest part always visible."""
+        wave, rate = self.recorder.wave, self.recorder.rate
+        seconds = wave.frames / rate
+        self.track_info.setText(f"Recording {int(seconds) // 60}:{int(seconds) % 60:02d}")
+        self.waveform.track = TrackSnapshot("New recording", seconds, rate, wave.samples.shape[1],
+                                            wave.frames, (), wave=wave) if wave.frames else None
+        width, pixel = self._time_width(), self.view.seconds_per_pixel
+        self.view.duration = max(LIVE_SECONDS, seconds + pixel)
+        if seconds > self.view.offset + width * pixel:
+            self.view.offset = (math.ceil(seconds / pixel) - width) * pixel
+        self._sync_view()
+        self._set_playhead(seconds)
+
+    @Slot()
+    def _finish_recording(self) -> None:
+        if not self.recorder.is_recording():
+            return
+        self._recorded_peak = max(self._recorded_peak, *self.recorder.level(), 0.0)
+        rate = self.recorder.rate
+        samples = self.recorder.stop()
+        self._set_playhead(None)
+        self.view.duration = 0.0  # show the whole track again, with its new length
+        if not samples.size:
+            self._after_structure_change()
+            self._set_selection(self._record_at, self._record_at)
+            self.statusBar().showMessage("Nothing was recorded")
+            QMessageBox.warning(self, "Recording failed", "The microphone sent no sound. "
+                                "Choose another one in Settings, or check the system permissions.")
+            return
+        first = self.project.snapshot() is None
+        ok, message = self.project.add_recording(samples, rate, self._record_at)
+        if not ok:
+            self._after_structure_change()
+            QMessageBox.warning(self, "Recording failed", message)
+            return
+        if first:
+            self.gain_slider.setValue(100)
+            self.pan_slider.setValue(0)
+        self.transport.load("")
+        self._after_structure_change()
+        self._set_selection(self._record_at, self._record_at + samples.shape[0] / rate)
+        if self._recorded_peak == 0.0:
+            message += ", but it is silent. Check the microphone in Settings."
+        elif self._recorded_peak >= 0.999:
+            message += ". It was too loud and may crackle; move away or lower the microphone level."
+        else:
+            message += ". Press Space to listen."
+        self.statusBar().showMessage(message)
+
     @Slot()
     def _tick(self) -> None:
+        if self.recorder.is_recording():
+            level = self.recorder.level()
+            self._recorded_peak = max(self._recorded_peak, *level, 0.0)
+            self.meter.set_levels(level)
+            self._show_recording()
+            if self.recorder.has_stopped():
+                self._finish_recording()  # keep what was recorded until then
+            return
         self.transport.tick(0.05, self.view.duration)
         position = self.transport.position()
         selection_start, selection_end = self.selection
@@ -1079,6 +1188,7 @@ class MainWindow(QMainWindow):
             event.ignore()
             self.statusBar().showMessage("Wait for the effect to finish, or press Cancel, before closing")
             return
+        self._finish_recording()  # keeps it, so the question below covers it too
         if not self._may_discard():
             event.ignore()
             return

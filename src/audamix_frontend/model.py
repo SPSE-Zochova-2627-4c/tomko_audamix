@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 import numpy as np
 from numpy.typing import NDArray
@@ -78,6 +78,8 @@ class ProjectModel(Protocol):
     def can_paste(self) -> bool: ...
 
     def edit(self, name: str, parameters: dict[str, float]) -> tuple[bool, str]: ...
+
+    def add_recording(self, samples: NDArray[np.floating[Any]], rate: int, at: float) -> tuple[bool, str]: ...
 
     def add_label(self, start: float, end: float, text: str) -> None: ...
 
@@ -200,6 +202,10 @@ class StubProject:
     def edit(self, name: str, parameters: dict[str, float]) -> tuple[bool, str]:
         del parameters
         return False, f"Demo backend cannot perform {name}."
+
+    def add_recording(self, samples: NDArray[np.floating[Any]], rate: int, at: float) -> tuple[bool, str]:
+        del samples, rate, at
+        return False, "Demo backend cannot record."
 
     def add_label(self, start: float, end: float, text: str) -> None:
         del start, end, text
