@@ -102,6 +102,8 @@ def _sharp_pixmap(widget: QWidget, background: QColor) -> QPixmap:
 
 AXIS_WIDTH = 44  # the bar on the left with the amplitude or frequency scale; click it to zoom
 EDGE_GRAB_PIXELS = 6
+START_GRAB_PIXELS = 16  # of the left bar: a selection from the very beginning can start here
+SNAP_PIXELS = 6  # a selection this close to the start or end of the track goes exactly there
 DRAG_PIXELS = 4  # a shorter vertical drag on the bar counts as a click
 
 DETAIL_DELAY_MS = 80
@@ -400,7 +402,7 @@ class WaveformView(QWidget):
 
     def event(self, event: QEvent) -> bool:
         if event.type() == QEvent.Type.ToolTip and isinstance(event, QHelpEvent):
-            if self._on_axis(event.pos().x()):
+            if self._on_axis(event.pos().x()) and not self._before_start(event.pos().x()):
                 QToolTip.showText(event.globalPos(), AXIS_HELP, self)
             else:
                 QToolTip.hideText()
@@ -665,7 +667,16 @@ class WaveformView(QWidget):
                 painter.drawLine(x, 0, x, self.height())
 
     def _time_at_event(self, event: QMouseEvent) -> float:
-        return self.view.time_at(max(0.0, event.position().x() - AXIS_WIDTH))
+        x = event.position().x() - AXIS_WIDTH
+        assert self.track is not None
+        for limit in (0.0, self.track.duration):
+            if abs(self.view.x_at(limit) - x) <= SNAP_PIXELS:
+                return limit
+        return self.view.time_at(max(0.0, x))
+
+    def _before_start(self, x: float) -> bool:
+        """Just left of the visible beginning of the track: selects from zero instead of zooming."""
+        return self.track is not None and self.view.offset <= 0 and 0 <= AXIS_WIDTH - x <= START_GRAB_PIXELS
 
     def _edge_at(self, x: float) -> str | None:
         """Return ``"start"``/``"end"`` when *x* is within grabbing distance of a selection edge."""
@@ -680,14 +691,15 @@ class WaveformView(QWidget):
     def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         if self.track is None:
             return
-        at = self._time_at_event(event)
         if event.button() != Qt.MouseButton.LeftButton:
             return
-        if self._on_axis(event.position().x()):
+        at = 0.0 if self._before_start(event.position().x()) else self._time_at_event(event)
+        before_start = self._before_start(event.position().x())
+        if self._on_axis(event.position().x()) and not before_start:
             self._axis_drag = (event.position().y(), event.position().y())
             return
         start, end = self.selection
-        edge = self._edge_at(event.position().x())
+        edge = None if before_start else self._edge_at(event.position().x())
         if edge is not None:
             # Grab an edge: the opposite edge stays put.
             self._anchor = end if edge == "start" else start
@@ -710,11 +722,12 @@ class WaveformView(QWidget):
             self._axis_drag = (self._axis_drag[0], max(top, min(top + height, event.position().y())))
             self.update()
             return
-        if self._anchor is None and self._on_axis(event.position().x()):
+        before_start = self._before_start(event.position().x())
+        if self._anchor is None and self._on_axis(event.position().x()) and not before_start:
             self.setCursor(self._zoom_cursor)
             return
         if self._anchor is None:
-            near_edge = self._edge_at(event.position().x()) is not None
+            near_edge = not before_start and self._edge_at(event.position().x()) is not None
             self.setCursor(Qt.CursorShape.SizeHorCursor if near_edge else Qt.CursorShape.IBeamCursor
                            if self.track is not None else Qt.CursorShape.ArrowCursor)
             return
@@ -734,7 +747,7 @@ class WaveformView(QWidget):
 
     def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         """Double-click selects the whole track, as double-clicking a clip does in Audacity."""
-        if self._on_axis(event.position().x()):
+        if self._on_axis(event.position().x()) and not self._before_start(event.position().x()):
             self.mousePressEvent(event)  # two quick clicks on the bar zoom twice
         elif self.track is not None and event.button() == Qt.MouseButton.LeftButton:
             self.selection_changed.emit(0.0, self.track.duration)
