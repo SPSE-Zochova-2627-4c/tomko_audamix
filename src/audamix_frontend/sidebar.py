@@ -31,7 +31,7 @@ PLAIN: dict[str, tuple[str, str]] = {
     "highpass": ("Cut low rumble", "Removes deep humming"),
     "lowpass": ("Cut harsh highs", "Makes the sound softer"),
     "bandpass": ("Keep only a range", "Keeps one band of pitches"),
-    "ai_declip": ("Repair distorted sound", "Fixes sound that was too loud"),
+    "ai_declip": ("AI Declip (speech only)", "Regenerates the voice, ruins music"),
     "generate_tone": ("Tone", "A beep at a pitch you choose"),
     "generate_silence": ("Silence", "An empty gap"),
     "generate_noise": ("Noise", "Static, for testing"),

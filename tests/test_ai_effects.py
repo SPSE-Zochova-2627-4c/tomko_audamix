@@ -154,6 +154,28 @@ def test_notice_from_the_effect_reaches_the_status_line(tmp_path: Path, monkeypa
     assert "EffectNotice" not in message
 
 
+def test_library_warnings_stay_out_of_the_status_line(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def func(samples: np.ndarray, rate: int) -> np.ndarray:
+        del rate
+        warnings.warn("`torch.jit.script` is deprecated.", DeprecationWarning)
+        warnings.warn("some library detail", UserWarning)
+        warnings.warn("Fake done", effects.EffectNotice)
+        return samples.copy()
+
+    monkeypatch.setitem(effects.SPECS, "noisy_ai",
+                        effects.EffectSpec("Noisy AI", effects.AI_GROUP, (), func))
+    project, _ = open_project(tmp_path)
+    ok, message = project.apply_effect("noisy_ai", {})
+    assert ok
+    assert message == "Applied noisy ai; Fake done"
+
+
+def test_median_denoise_notice_still_reaches_the_status_line(tmp_path: Path) -> None:
+    project, _ = open_project(tmp_path)
+    ok, message = project.apply_effect("classical_denoise", {})
+    assert ok and "median filter" in message
+
+
 # --- model cache --------------------------------------------------------------------------------
 
 def test_cache_calls_the_loader_once():

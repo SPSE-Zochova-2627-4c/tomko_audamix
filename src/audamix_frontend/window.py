@@ -918,7 +918,9 @@ class MainWindow(QMainWindow):
             parameters["start"] = start
             parameters["end"] = end
         if name == "ai_declip":
-            QMessageBox.information(self, "AI Declip", "A reconstructed waveform would be an estimate.")
+            QMessageBox.information(self, "AI Declip", 
+                                    "VoiceFixer is made for speech. It generates the whole recording again, "
+                                    "so music will be ruined. For music use Repair Clipping.")
         self._user_stopped = True
         self.transport.stop()
         self.progress.show()

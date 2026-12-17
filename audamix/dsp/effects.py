@@ -117,6 +117,40 @@ def _samples(rate: int, milliseconds: float) -> int:
     return max(1, round(rate * milliseconds / 1000))
 
 
+# --- repair ----------------------------------------------------------------------------------
+
+MIN_CLIPPED = 10  # any recording has a few samples at its peak; that alone is not clipping
+
+
+def declip(samples: np.ndarray, rate: int, margin_db: float = 0.01) -> np.ndarray:
+    """Rebuild flattened peaks; samples below the clip level stay exactly as they were.
+
+    The clip level is found per channel from its own peak, because a recording that was made quieter
+    after clipping is flat below full scale. The rebuilt peaks rise above that level.
+    """
+    from audamix.ai.chunking import chunked
+    from audamix.dsp.declip import rebuild_peaks
+
+    data, restore = _as2d(samples)
+    out = data.copy()
+    repaired = 0
+    for index in range(data.shape[1]):
+        channel = data[:, index]
+        level = float(np.max(np.abs(channel), initial=0.0)) * _db(-margin_db)
+        clipped = np.abs(channel) >= level
+        count = int(np.count_nonzero(clipped))
+        if level <= 0 or count < MIN_CLIPPED:
+            continue
+        rebuilt = chunked(channel, 10 * rate, rate // 2, lambda part: rebuild_peaks(part, level))
+        out[clipped, index] = rebuilt[clipped]
+        repaired += count
+    if repaired:
+        warnings.warn(f"{repaired} clipped samples rebuilt; result is an estimate", EffectNotice)
+    else:
+        warnings.warn("No clipping found; nothing changed.", EffectNotice)
+    return restore(out)
+
+
 # --- level -----------------------------------------------------------------------------------
 
 def normalize(samples: np.ndarray, rate: int, target_db: float = -1.0,
@@ -530,6 +564,10 @@ def ai_isolate(samples: np.ndarray, rate: int, source: float = 0.0) -> np.ndarra
 
 
 SPECS: dict[str, EffectSpec] = {
+    "declip": EffectSpec("Repair Clipping", "Repair", (
+        Param("margin_db", "Clipped within", 0.01, 0.0, 6.0, 2, " dB of the peak", step=0.01),
+    ), declip, note="Rebuilds only the flattened peaks, for music and speech. If the new peaks go above "
+                    "full scale, the whole track is lowered, because limiting would flatten them again."),
     "normalize": EffectSpec("Normalize", "Volume and Compression", (
         Param("target_db", "Peak level", -1.0, -60.0, 0.0, 1, " dBFS", step=0.5),
         Param("remove_dc", "Remove DC offset", 1.0, 0.0, 1.0, kind="bool"),

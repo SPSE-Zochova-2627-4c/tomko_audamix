@@ -7,6 +7,7 @@ import numpy as np
 from scipy import signal
 
 from ..data.audio_data import AudioData
+from .effects import EffectNotice
 
 # Window length of the noise-reduction STFT. Audio and noise profile must use the same value so
 # their spectra have the same frequency bins.
@@ -37,7 +38,7 @@ class SignalProcessor:
             raise ValueError("Processing produced invalid audio samples")
         peak = float(np.max(np.abs(samples))) if samples.size else 0.0
         if peak > 1.0 and self._protect == "scale":
-            warnings.warn("Output peak exceeded 1.0; reducing gain to avoid clipping")
+            warnings.warn("Output peak exceeded 1.0; reducing gain to avoid clipping", EffectNotice)
             samples = samples / peak
         result = AudioData()
         result.samples = np.asarray(samples, dtype=np.float64).copy()
@@ -102,7 +103,7 @@ class SignalProcessor:
         if not self._samples.size:
             return self._result(self._samples)
         if noise_estimate is None:
-            warnings.warn("No noise estimate provided; using a basic median filter")
+            warnings.warn("No noise estimate provided; using a basic median filter", EffectNotice)
             kernel = (7, 1) if self._samples.ndim == 2 else 7
             result = self._samples.copy()
             for _ in range(iterations):

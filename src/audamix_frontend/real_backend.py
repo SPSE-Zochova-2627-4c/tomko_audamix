@@ -195,6 +195,8 @@ class AudioProject:
             return False, "Open an audio file first."
         if clip_mode not in CLIP_MODES:
             return False, f"Unknown clip mode: {clip_mode}"
+        if name == "declip" and clip_mode == "limit":
+            clip_mode = "scale"  # a limiter would flatten the rebuilt peaks again
         audio = self._audio
         assert audio.samples is not None
         rate = int(audio.metadata["sample_rate"])
@@ -241,8 +243,10 @@ class AudioProject:
         message = f"Applied {name.replace('_', ' ')}" + (" to selection" if region is not None else "")
         if notice:
             message += "; " + notice
-        if notices:
-            message += "; " + "; ".join(str(item.message) for item in notices)
+        # Only our own notices are for the user; libraries such as PyTorch also warn (deprecations).
+        texts = [str(item.message) for item in notices if issubclass(item.category, effects.EffectNotice)]
+        if texts:
+            message += "; " + "; ".join(texts)
         return True, message
 
     def _run_effect(self, name: str, parameters: dict[str, float], source: AudioData,
