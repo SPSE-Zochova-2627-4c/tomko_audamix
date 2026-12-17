@@ -159,7 +159,6 @@ class AudioAI:
         result.metadata = audio.metadata.copy()
         result.metadata.update({"denoised": True, "ai_model": "DeepFilterNet3",
                                 "denoise_strength": float(strength)})
-        result.original_samples = np.asarray(audio.samples).copy()
         return result, "Denoising completed with pretrained DeepFilterNet3"
 
     def declip(self, audio: AudioData, confidence: float = 0.7) -> Tuple[AudioData, str]:
@@ -195,7 +194,6 @@ class AudioAI:
         result.samples = self._restore_shape(np.clip(output, -1.0, 1.0), mono)
         result.metadata = audio.metadata.copy()
         result.metadata.update({"declipped": True, "ai_model": "VoiceFixer"})
-        result.original_samples = np.asarray(audio.samples).copy()
         return result, "Declipping completed with pretrained VoiceFixer; result is an estimate"
 
     # Stem labels in the order the Audamix choice parameter uses (spec §3.4).

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import tempfile
 import warnings
-import weakref
 from contextlib import nullcontext
 from pathlib import Path
 
@@ -20,10 +19,9 @@ from audamix.dsp import editing, effects
 from audamix.dsp.signal_processor import STFT_SIZE, SignalProcessor
 
 from .dialogs import device_key
+from .history import History, State
 from .model import ExportOptions, Label, TrackSnapshot
 from .wave_data import WaveData
-
-_State = tuple[AudioData, tuple[Label, ...]]
 
 
 class _Refused(Exception):
@@ -85,17 +83,15 @@ class AudioProject:
     def __init__(self) -> None:
         self._audio: AudioData | None = None
         self._source: Path | None = None
-        self._history: list[_State] = []
-        self._undo_limit = MAX_UNDO_STEPS
-        self._redo: list[_State] = []
+        self._history = History(MAX_UNDO_STEPS)
         self._labels: tuple[Label, ...] = ()
         self._clipboard: tuple[NDArray[np.float64], int] | None = None
         self._spectrogram: tuple[int, tuple[NDArray[np.uint8], ...]] | None = None
         self._revision = 0
         self._snapshot: TrackSnapshot | None = None
         self._wave_of: AudioData | None = None  # the audio that the snapshot's waveform describes
-        # What is on disk. The reference is weak: audio that left the undo history cannot come back.
-        self._saved_audio: weakref.ref[AudioData] | None = None
+        self._version = object()  # marks one state of the audio; undo brings the old mark back
+        self._saved_version: object | None = None  # the state that is on disk
         self._saved_labels: tuple[Label, ...] = ()
         self._controls = (1.0, 0.0)
         self._preview_dir: tempfile.TemporaryDirectory[str] | None = None
@@ -132,10 +128,9 @@ class AudioProject:
             self._revision -= 1
             return False, f"Could not prepare waveform: {exc}"
         self._source = Path(path).resolve()
-        self._saved_audio = weakref.ref(audio)
+        self._version = self._saved_version = object()
         self._saved_labels = ()
         self._history.clear()
-        self._redo.clear()
         self._noise = None  # a noise profile belongs to the file it was taken from
         self._controls = (1.0, 0.0)
         return True, f"Opened {Path(path).name}"
@@ -179,24 +174,40 @@ class AudioProject:
     def _with_samples(self, samples: NDArray[np.float64]) -> AudioData:
         assert self._audio is not None
         result = AudioData()
-        result.samples = np.asarray(samples, dtype=np.float64)
+        result.samples = np.asarray(samples, dtype=np.float32)  # effects compute in 64 bits
         result.metadata = self._audio.metadata.copy()
         result.metadata["duration"] = result.samples.shape[0] / int(result.metadata["sample_rate"])
-        result.original_samples = self._audio.original_samples
         return result
 
-    def _remember(self, state: _State) -> None:
-        self._history.append(state)
-        del self._history[:-self._undo_limit]
+    def _state(self) -> State:
+        assert self._audio is not None and self._audio.samples is not None
+        return State(self._audio.samples, self._audio.metadata, self._labels, self._version)
+
+    def _restore(self, state: State) -> None:
+        assert self._audio is not None
+        if state.version is not self._version:  # otherwise only the notes changed
+            self._audio = AudioData()
+            self._audio.samples = state.samples
+            self._audio.metadata = state.metadata
+            self._version = state.version
+            self._revision += 1
+        self._labels = state.labels
+        self._rebuild_snapshot()
 
     def _commit(self, audio: AudioData, labels: tuple[Label, ...] | None = None) -> None:
-        assert self._audio is not None
-        self._remember((self._audio, self._labels))
-        self._redo.clear()
+        before = self._state()
         self._audio = audio
+        self._version = object()
         if labels is not None:
             self._labels = labels
+        self._history.record(before, self._state())
         self._revision += 1
+        self._rebuild_snapshot()
+
+    def _set_labels(self, labels: tuple[Label, ...]) -> None:
+        before = self._state()
+        self._labels = labels
+        self._history.record(before, self._state())
         self._rebuild_snapshot()
 
     def apply_effect(self, name: str, parameters: dict[str, float],
@@ -380,10 +391,9 @@ class AudioProject:
             empty.metadata = {"filename": "Generated", "sample_rate": 44100, "channels": 1}
             self._audio = empty
             self._source = None
-            self._saved_audio = None
+            self._saved_version = None
             self._saved_labels = ()
             self._history.clear()
-            self._redo.clear()
             self._labels = ()
             created = True
         else:
@@ -445,6 +455,7 @@ class AudioProject:
         if created:
             # A generated track starts a new project; the empty placeholder is not an undo step.
             self._audio = output
+            self._version = object()
             self._revision += 1
             self._controls = (1.0, 0.0)
             self._rebuild_snapshot()
@@ -491,11 +502,7 @@ class AudioProject:
         duration = self._audio.get_duration()
         start = max(0.0, min(duration, start))
         end = max(start, min(duration, end))
-        previous = self._labels
-        self._remember((self._audio, previous))
-        self._redo.clear()
-        self._labels = tuple(sorted((*previous, Label(start, end, text)), key=lambda item: item.start))
-        self._rebuild_snapshot()
+        self._set_labels(tuple(sorted((*self._labels, Label(start, end, text)), key=lambda item: item.start)))
 
     def remove_labels(self, start: float, end: float) -> int:
         if self._audio is None:
@@ -503,10 +510,7 @@ class AudioProject:
         kept = tuple(item for item in self._labels if not (item.end >= start and item.start <= end))
         removed = len(self._labels) - len(kept)
         if removed:
-            self._remember((self._audio, self._labels))
-            self._redo.clear()
-            self._labels = kept
-            self._rebuild_snapshot()
+            self._set_labels(kept)
         return removed
 
     def export_labels(self, path: str) -> tuple[bool, str]:
@@ -562,28 +566,22 @@ class AudioProject:
         return tuple(float(min(1.0, value)) for value in peaks)
 
     def undo(self) -> bool:
-        if not self._history or self._audio is None:
-            return False
-        self._redo.append((self._audio, self._labels))
-        self._audio, self._labels = self._history.pop()
-        self._revision += 1
-        self._rebuild_snapshot()
-        return True
+        state = self._history.undo(self._state()) if self._audio is not None else None
+        if state is not None:
+            self._restore(state)
+        return state is not None
 
     def redo(self) -> bool:
-        if not self._redo or self._audio is None:
-            return False
-        self._remember((self._audio, self._labels))
-        self._audio, self._labels = self._redo.pop()
-        self._revision += 1
-        self._rebuild_snapshot()
-        return True
+        state = self._history.redo(self._state()) if self._audio is not None else None
+        if state is not None:
+            self._restore(state)
+        return state is not None
 
     def can_undo(self) -> bool:
-        return bool(self._history)
+        return self._history.can_undo()
 
     def can_redo(self) -> bool:
-        return bool(self._redo)
+        return self._history.can_redo()
 
     def can_paste(self) -> bool:
         return self._clipboard is not None
@@ -626,7 +624,7 @@ class AudioProject:
             else:
                 audio.save(path, subtype=options.subtype, tags=tags)
             self._audio.metadata["tags"] = tags  # the next export starts from what was entered
-            self._saved_audio = weakref.ref(self._audio)
+            self._saved_version = self._version
         except Exception as exc:
             return False, f"Export failed: {exc}"
         format_name = OUTPUT_FORMATS.get(Path(path).suffix.lower(), ("",))[0]
@@ -636,8 +634,7 @@ class AudioProject:
         return True, message
 
     def set_undo_limit(self, steps: int) -> None:
-        self._undo_limit = max(1, steps)
-        del self._history[:-self._undo_limit]
+        self._history.set_limit(steps)
 
     def set_controls(self, gain: float, pan: float) -> None:
         controls = (gain, pan)
@@ -664,7 +661,7 @@ class AudioProject:
         if self._audio is None:
             return ()
         lost = []
-        if self._saved_audio is None or self._saved_audio() is not self._audio:
+        if self._saved_version is not self._version:
             lost.append("audio")
         if self._labels and self._labels != self._saved_labels:
             lost.append("notes")
@@ -673,11 +670,10 @@ class AudioProject:
     def close(self) -> None:
         self._audio = None
         self._wave_of = None
-        self._saved_audio = None
+        self._saved_version = None
         self._saved_labels = ()
         self._source = None
         self._history.clear()
-        self._redo.clear()
         self._labels = ()
         self._spectrogram = None
         self._snapshot = None

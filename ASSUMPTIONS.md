@@ -13,5 +13,5 @@ Pôvodné zadanie frontendu obsahovalo prázdne sekcie pre kontext, špecifikác
 - AI závislosti sú voliteľné; chýbajúci model sa oznámi chybou. `declip` je presný názov operácie a rekonštrukcia je odhad.
 - Tmavá téma je predvolená. `QSettings` ukladá geometriu a veľkosť okna, tému, výstupné zariadenie, formát exportu, rýchlosť AI efektov, počet krokov undo, posledný priečinok a naposledy použité parametre efektov (kroky AI efektov určuje nastavenie rýchlosti, nie uložená hodnota).
 - Change Speed a Change Tempo menia dĺžku: na výbere nahradia úsek kratším alebo dlhším, švy sa vyhladia a labely sa posunú (labely vo výbere sa úmerne preškálujú). Change Tempo používa vlastný time-stretch WSOLA bez nových závislostí; pri veľkých zmenách (mimo 0,5–2×) kvalita klesá. Change Pitch zachová dĺžku.
-- História undo je obmedzená (predvolene 20 krokov, nastaviteľné), lebo každý krok drží kópiu audia.
+- História undo je obmedzená (predvolene 20 krokov, nastaviteľné), každý krok drží iba zmenený úsek audia a spolu najviac 2 GB.
 - AI efekty bežia na CPU, ak nie je GPU; sú vtedy pomalé a po spustení sa dajú zrušiť tlačidlom Cancel (hák pred každou vrstvou PyTorch modelu); načítavanie modelu sa prerušiť nedá. Predvolená rýchlosť je preto Fast.

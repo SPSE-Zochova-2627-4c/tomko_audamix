@@ -201,8 +201,7 @@ Projekt je rozdelený na dve časti:
   \item
     \texttt{ai/audio\_ai.py} obsahuje voliteľné neurónové operácie,
   \item
-    \texttt{processor.py} a \texttt{main.py} tvoria CLI a jednokrokový
-    undo mechanizmus.
+    \texttt{main.py} tvorí príkazové rozhranie (CLI).
   \end{itemize}
 \item
   \textbf{\texttt{src/audamix\_frontend/}} --- Qt rozhranie:
@@ -254,7 +253,7 @@ Pri otvorení súboru \texttt{AudioData.load} načíta vzorky cez SoundFile a ul
 
 Úprava prebieha tak, že \texttt{SignalProcessor} alebo \texttt{AudioAI} vezme vstup a vráti nový objekt \texttt{AudioData} s upravenými vzorkami a skopírovanými metadátami. Pri uložení \texttt{AudioData.save} sa zapíšu aktuálne vzorky a výsledný formát určuje prípona výstupného súboru.
 
-Grafická vrstva drží históriu zmien ako zoznam predchádzajúcich objektov. Undo je preto len návrat na predchádzajúci záznam bez nového výpočtu. Náhľad prehrávania sa zapisuje do dočasného WAV súboru a prehráva cez Qt Multimedia. Stlmenie, hlasitosť a panoráma sa uplatnia na náhľad aj na export rovnakým spôsobom.
+Grafická vrstva si v histórii pri každom kroku pamätá iba zmenený úsek audia. Undo ho vloží späť na pôvodné miesto, efekt sa pritom znova nepočíta. Náhľad prehrávania sa zapisuje do dočasného WAV súboru a prehráva cez Qt Multimedia. Stlmenie, hlasitosť a panoráma sa uplatnia na náhľad aj na export rovnakým spôsobom.
 
 \begin{figure}[H]
 \centering
@@ -408,8 +407,7 @@ Architektúra vznikla rozdelením na vrstvy:
 \item
   \textbf{Dátová a výpočtová vrstva} (\texttt{audamix/}) nemá závislosť
   na grafike. Každá operácia je čistá funkcia: prijme pole vzoriek a
-  vráti nové pole, vstup nemení. Tým sa dá históriu undo držať ako
-  zoznam predchádzajúcich objektov.
+  vráti nové pole, vstup nemení. Vďaka tomu si história undo môže pamätať iba úseky, ktoré sa zmenili.
 \item
   \textbf{Register efektov} (\texttt{SPECS} v \texttt{effects.py})
   popisuje každý efekt názvom, skupinou a parametrami s rozsahom a
@@ -504,7 +502,8 @@ chybe.
   Klasické odšumenie bez profilu šumu je jednoduché a nie je náhradou za
   produkčný odšumovač.
 \item
-  História undo je v pamäti a nie je obmedzená.
+  História undo je v pamäti, je obmedzená počtom krokov (predvolene 20)
+  a veľkosťou 2 GB.
 \item
   Labely sa neexportujú do súboru.
 \end{itemize}

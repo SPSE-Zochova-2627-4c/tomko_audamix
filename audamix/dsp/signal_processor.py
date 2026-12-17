@@ -43,7 +43,6 @@ class SignalProcessor:
         result = AudioData()
         result.samples = np.asarray(samples, dtype=np.float64).copy()
         result.metadata = self.audio.metadata.copy()
-        result.original_samples = self.audio.original_samples
         return result
 
     def from_samples(self, samples: np.ndarray) -> AudioData:

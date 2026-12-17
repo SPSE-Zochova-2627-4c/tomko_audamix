@@ -69,6 +69,8 @@ Rozhodnutia a hranice implementácie sú v [ASSUMPTIONS.md](ASSUMPTIONS.md), [OM
 
 ## Testy
 
+Pri každom pushi na `main` a pri pull requeste ich spustí GitHub Actions (`.github/workflows/tests.yml`), bez AI balíkov.
+
 Projekt nie je nainštalovaný ako balík, preto treba pri testoch nastaviť `PYTHONPATH=src:.` (bez toho zlyhá import piatich testovacích súborov).
 
 ```bash

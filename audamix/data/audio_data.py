@@ -59,19 +59,17 @@ class AudioData:
     """
     Represents an audio file with its samples and metadata.
     
-    Supports stereo and mono audio, maintains original data
-    separately from processed data for non-destructive editing.
+    Supports stereo and mono audio. Samples are 32-bit floats: exact for 16 and 24-bit files,
+    with half the memory of 64-bit. Operations return a new object and never change this one.
     
     Attributes:
         samples: numpy array of audio samples
         metadata: dict with sample_rate, channels, duration, filename, etc.
-        original_samples: copy of original samples (for undo/redo)
     """
     
     def __init__(self) -> None:
         self.samples: Optional[np.ndarray] = None
         self.metadata: AudioMetadata = {}
-        self.original_samples: Optional[np.ndarray] = None
     
     @classmethod
     def load(cls, filepath: str, normalize: bool = False) -> 'AudioData':
@@ -100,7 +98,7 @@ class AudioData:
         
         # Read samples and metadata through the same open file handle.
         with SoundFile(filepath) as sf:
-            audio.samples = sf.read()
+            audio.samples = sf.read(dtype='float32')
             sample_rate = sf.samplerate
             
             # Preserve metadata
@@ -133,9 +131,6 @@ class AudioData:
                 max_val = np.max(np.abs(audio.samples))
                 if max_val > 0:
                     audio.samples = audio.samples / max_val
-            
-            # Store original normalized for non-destructive editing
-            audio.original_samples = audio.samples.copy()
             
         return audio
     

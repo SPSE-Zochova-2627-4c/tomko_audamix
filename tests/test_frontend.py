@@ -707,7 +707,7 @@ def test_settings_dialog_saves_ai_speed_and_undo_steps(qtbot: QtBot, tmp_path: P
     window.commands["preferences"].trigger()
     assert (window.ai_speed, window.undo_steps) == ("Best", 50)
     assert (settings.value("ai_speed"), int(str(settings.value("undo_steps")))) == ("Best", 50)
-    assert window.project._undo_limit == 50  # type: ignore[attr-defined]
+    assert window.project._history._limit == 50  # type: ignore[attr-defined]
 
 
 # --- export with tags and custom options ---------------------------------------------------------

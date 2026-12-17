@@ -28,7 +28,7 @@ Projekt je rozdelený na dve časti:
   - `data/audio_data.py` načíta a uloží audio cez SoundFile a drží vzorky ako NumPy pole,
   - `dsp/` obsahuje klasické spracovanie (`signal_processor.py`), strihové operácie (`editing.py`) a 15 efektov v registri `SPECS` (`effects.py`),
   - `ai/audio_ai.py` obsahuje voliteľné neurónové operácie,
-  - `processor.py` a `main.py` tvoria CLI a jednokrokový undo mechanizmus.
+  - `main.py` tvorí príkazové rozhranie (CLI).
 - **`src/audamix_frontend/`** — Qt rozhranie:
   - `window.py`, `toolbar.py`, `sidebar.py`, `widgets.py`, `dialogs.py` a `theme.py` tvoria okno, panel s ikonami, postranný panel s kartami efektov, priebeh, dialógy a tému,
   - `model.py` definuje protokoly a `real_backend.py` pripája reálne adaptéry na audio jadro a prehrávanie.
@@ -97,7 +97,7 @@ Projekt vznikal iteratívne v Pythone. Každý krok pridal jednu vrstvu a dal sa
 
 Architektúra vznikla rozdelením na vrstvy:
 
-- **Dátová a výpočtová vrstva** (`audamix/`) nemá závislosť na grafike. Každá operácia je čistá funkcia: prijme pole vzoriek a vráti nové pole, vstup nemení. Tým sa dá históriu undo držať ako zoznam predchádzajúcich objektov.
+- **Dátová a výpočtová vrstva** (`audamix/`) nemá závislosť na grafike. Každá operácia je čistá funkcia: prijme pole vzoriek a vráti nové pole, vstup nemení. Vďaka tomu si história undo môže pamätať iba úseky, ktoré sa zmenili.
 - **Register efektov** (`SPECS` v `effects.py`) popisuje každý efekt názvom, skupinou a parametrami s rozsahom a predvolenou hodnotou. Dialógy a karty v postrannom paneli sa z neho generujú a `apply_effect` pred spustením overí všetky hodnoty. Pridanie nového efektu tak nevyžaduje zmenu v rozhraní.
 - **Ochrana dĺžky a výberu:** efekt na výbere sa spustí na úseku a výsledok sa vloží späť do pôvodnej stopy. Ak by efekt zmenil dĺžku, operácia sa zruší a audio ostane nezmenené.
 - **Qt rozhranie** beží na hlavnom vlákne. Dlhšie efekty sa spúšťajú vo vlákne `QThread` s indikátorom priebehu; počas nich sú konfliktné akcie zablokované.
@@ -141,7 +141,7 @@ Audamix dokáže načítať a uložiť bežné audio formáty, upraviť označen
 - Efekty, ktoré menia dĺžku (zmena tempa alebo výšky tónu, časový strih), nie sú implementované.
 - Peaking filter je rezonančný, nejde o plnohodnotný parametrický EQ s nastaviteľným ziskom.
 - Klasické odšumenie bez profilu šumu je jednoduché a nie je náhradou za produkčný odšumovač.
-- História undo je v pamäti a nie je obmedzená.
+- História undo je v pamäti, je obmedzená počtom krokov (predvolene 20) a veľkosťou 2 GB.
 - Labely sa neexportujú do audio súboru; „Save notes to a file“ ich uloží ako text.
 - Generátor šumu ponúka farby white, pink, brown, blue a violet (tvarovanie spektra cez FFT, špička sa nastaví na zvolenú amplitúdu).
 - Textové tagy (title, artist, album …) sa prenášajú zo vstupu na výstup a dajú sa upraviť v dialógu exportu; cover art nie.

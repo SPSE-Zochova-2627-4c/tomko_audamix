@@ -3,7 +3,6 @@
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
 import numpy as np
 import soundfile as sf
@@ -11,14 +10,12 @@ import soundfile as sf
 from audamix.data.audio_data import AudioData, SUPPORTED_AUDIO_EXTENSIONS
 from audamix.dsp.signal_processor import SignalProcessor
 from audamix.main import command_process
-from audamix.processor import create_processor
 
 
 def make_audio(samples, sample_rate=8000):
     audio = AudioData()
     audio.samples = np.asarray(samples, dtype=np.float64)
     audio.metadata = {"sample_rate": sample_rate, "channels": 1 if audio.samples.ndim == 1 else audio.samples.shape[1]}
-    audio.original_samples = audio.samples.copy()
     return audio
 
 
@@ -37,15 +34,10 @@ class AudioWorkflowTests(unittest.TestCase):
                 self.assertEqual(loaded.samples.shape, samples.shape)
             self.assertIn(".mp3", SUPPORTED_AUDIO_EXTENSIONS)
 
-    def test_volume_changes_samples_without_changing_source_and_undo_restores(self):
+    def test_volume_changes_samples_without_changing_source(self):
         source = make_audio(np.full(128, 0.25))
-        processor = create_processor(source)
-        self.assertTrue(processor.adjust_volume(0.5).success)
-        self.assertAlmostEqual(processor.current_audio.get_peak(), 0.125)
+        self.assertAlmostEqual(SignalProcessor(source).adjust_volume(0.5).get_peak(), 0.125)
         self.assertAlmostEqual(source.get_peak(), 0.25)
-        self.assertTrue(processor.undo().success)
-        self.assertAlmostEqual(processor.current_audio.get_peak(), 0.25)
-        self.assertFalse(processor.undo().success)
 
     def test_filters_use_hz_and_keep_stereo_channels_separate(self):
         rate = 8000
@@ -82,20 +74,6 @@ class AudioWorkflowTests(unittest.TestCase):
             self.assertAlmostEqual(float(np.max(original)), 0.25, places=4)
             with self.assertRaises(ValueError):
                 command_process(str(source), str(source), volume=0.5)
-
-    def test_declip_uses_correct_ai_method_and_can_be_undone(self):
-        source = make_audio(np.array([1.0, 1.0, 0.25]))
-        processor = create_processor(source)
-        restored = make_audio(np.array([0.7, 0.8, 0.25]))
-        restored.metadata["declipped"] = True
-        with patch("audamix.processor._create_audio_ai") as ai_class:
-            ai_class.return_value.declip.return_value = (restored, "Restored estimate")
-            result = processor.declip()
-            ai_class.return_value.declip.assert_called_once()
-        self.assertTrue(result.success)
-        self.assertEqual(processor.processing_history[-1]["type"], "ai_declip")
-        self.assertTrue(processor.undo().success)
-        np.testing.assert_array_equal(processor.current_audio.samples, source.samples)
 
 
 if __name__ == "__main__":
