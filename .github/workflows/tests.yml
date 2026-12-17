@@ -1,0 +1,32 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      QT_QPA_PLATFORM: offscreen
+      PYTHONPATH: src:.
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - name: System libraries for Qt and FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg libegl1 libgl1 libxkbcommon0 libdbus-1-3 libfontconfig1 libpulse0 libglib2.0-0
+      - name: Python packages
+        # Without the AI packages (several GB). Tests that need a real model are skipped.
+        run: python -m pip install "PySide6>=6.8,<7" "numpy>=1.24,<2" scipy soundfile pytest pytest-qt ruff mypy
+      - run: ruff check .
+      - run: mypy
+      - run: python -m pytest tests -q
