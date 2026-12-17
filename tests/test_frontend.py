@@ -15,7 +15,7 @@ from audamix.dsp import effects
 from audamix_frontend.dialogs import EffectDialog
 from audamix_frontend.model import SUPPORTED_AUDIO_FILTER, StubProject, StubTransport
 from audamix_frontend.real_backend import AudioProject, AudioTransport
-from audamix_frontend.widgets import ViewState
+from audamix_frontend.widgets import AXIS_WIDTH, ViewState
 from audamix_frontend.window import MainWindow
 
 
@@ -63,7 +63,7 @@ def test_selection_and_zoom_math(qtbot: QtBot, tmp_path: Path) -> None:
     window._set_selection(5.0, 10.0)
     window.commands["fit_selection"].trigger()
     assert abs(window.view.offset - 5.0) < 0.01
-    assert abs(window.view.time_at(window.waveform.width()) - 10.0) < 0.01
+    assert abs(window.view.time_at(window.waveform.width() - AXIS_WIDTH) - 10.0) < 0.01
     old_scale = window.view.seconds_per_pixel
     window.commands["zoom_in"].trigger()
     assert window.view.seconds_per_pixel < old_scale
@@ -346,13 +346,14 @@ def test_labels_generate_and_preferences_state(qtbot: QtBot, tmp_path: Path) -> 
 
 
 def _x(window: MainWindow, seconds: float) -> int:
-    return round(window.view.x_at(seconds)) + 34
+    return round(window.view.x_at(seconds)) + AXIS_WIDTH
 
 
 def test_selection_behaves_like_a_needle(qtbot: QtBot, tmp_path: Path) -> None:
     window = _window(qtbot, tmp_path)
     window.resize(1000, 600)
     window.show()
+    window.commands["fit_project"].trigger()  # fit again at the real size: one pixel is under 0.05 s
     wave = window.waveform
     y = wave.height() // 2
     # Click drops the needle and clears any selection.
@@ -390,6 +391,7 @@ def test_ruler_click_moves_needle_and_lines_up_with_waveform(qtbot: QtBot, tmp_p
     window = _window(qtbot, tmp_path)
     window.resize(1000, 600)
     window.show()
+    window.commands["fit_project"].trigger()  # fit again at the real size: one pixel is under 0.05 s
     window._set_selection(3.0, 8.0)
     QTest.mouseClick(window.ruler, Qt.MouseButton.LeftButton, pos=QPoint(_x(window, 6.0), 10))
     assert abs(window.selection[0] - 6.0) < 0.05 and window.selection[0] == window.selection[1]
@@ -421,6 +423,7 @@ def test_two_needles_cursor_stays_while_playhead_moves(qtbot: QtBot, tmp_path: P
     # Clicking the waveform during playback moves only the edit cursor.
     window.resize(1000, 600)
     window.show()
+    window.commands["fit_project"].trigger()  # fit again at the real size: one pixel is under 0.05 s
     QTest.mouseClick(window.waveform, Qt.MouseButton.LeftButton, pos=QPoint(_x(window, 12.0), 50))
     assert abs(window.selection[0] - 12.0) < 0.05
     assert transport.position() < 12.0 and transport.is_playing()
@@ -439,6 +442,7 @@ def test_ruler_click_seeks_playback_only_while_playing(qtbot: QtBot, tmp_path: P
     window, transport = _audacity_window(qtbot, tmp_path)
     window.resize(1000, 600)
     window.show()
+    window.commands["fit_project"].trigger()  # fit again at the real size: one pixel is under 0.05 s
     QTest.mouseClick(window.ruler, Qt.MouseButton.LeftButton, pos=QPoint(_x(window, 9.0), 10))
     assert abs(window.selection[0] - 9.0) < 0.05 and not transport.is_playing()
     window.commands["play"].trigger()

@@ -9,7 +9,6 @@ from PySide6.QtCore import QSettings, Qt, QThread, QTimer, Signal, Slot
 from PySide6.QtGui import QAction, QCloseEvent, QDragEnterEvent, QDropEvent
 from PySide6.QtWidgets import (
     QApplication,
-    QComboBox,
     QFileDialog,
     QHBoxLayout,
     QInputDialog,
@@ -44,7 +43,15 @@ from .real_backend import AudioProject, AudioTransport
 from .sidebar import bind, build_sidebar
 from .theme import apply_theme
 from .toolbar import build_toolbar
-from .widgets import LabelTrack, LevelMeter, SelectionBar, TimelineRuler, ViewState, WaveformView
+from .widgets import (
+    AXIS_WIDTH,
+    LabelTrack,
+    LevelMeter,
+    SelectionBar,
+    TimelineRuler,
+    ViewState,
+    WaveformView,
+)
 
 # Actions that need a non-empty selection / that change the audio structure.
 SELECTION_EDITS = ("cut", "copy", "delete", "trim", "silence", "fade_in", "fade_out")
@@ -264,15 +271,6 @@ class MainWindow(QMainWindow):
         strip.addWidget(self.track_name)
         strip.addWidget(self.track_info)
         strip.addStretch()
-        self.freq_label = QLabel("Up to", parent)
-        self.freq_label.setObjectName("muted")
-        self.freq_range = QComboBox(parent)
-        self.freq_range.addItem("All", None)
-        for khz in (16, 8, 4, 2, 1):
-            self.freq_range.addItem(f"{khz} kHz", khz * 1000.0)
-        self.freq_range.currentIndexChanged.connect(self._freq_changed)
-        strip.addWidget(self.freq_label)
-        strip.addWidget(self.freq_range)
         self.gain_slider = QSlider(Qt.Orientation.Horizontal, parent)
         self.gain_slider.setRange(0, 200)
         self.gain_slider.setValue(100)
@@ -319,11 +317,6 @@ class MainWindow(QMainWindow):
         stack.setCurrentWidget(self.empty_state)
         return stage
 
-    @Slot(int)
-    def _freq_changed(self, index: int) -> None:
-        del index
-        self.waveform.set_max_frequency(self.freq_range.currentData())
-
     def _refresh(self) -> None:
         track = self.project.snapshot()
         loaded = track is not None
@@ -334,8 +327,6 @@ class MainWindow(QMainWindow):
             button.style().polish(button)
         spectrogram_on = loaded and self.commands["spectrogram"].isChecked()
         self.waveform.set_spectrogram(self.project.spectrogram() if spectrogram_on else None)
-        self.freq_label.setVisible(bool(spectrogram_on))
-        self.freq_range.setVisible(bool(spectrogram_on))
         self.waveform.set_track(track)
         self.label_track.set_labels(track.labels if track else ())
         self.track_name.setText(track.name if track else "No track")
@@ -427,6 +418,7 @@ class MainWindow(QMainWindow):
             self.transport.stop()
             self.selection = (0.0, 0.0)
             self.selection_bar.set_selection(0.0, 0.0)
+            self.waveform.reset_vertical()
             self._fit_project()
             self._refresh()
 
@@ -690,7 +682,7 @@ class MainWindow(QMainWindow):
 
     def _follow_playhead(self, position: float) -> None:
         """Keep the moving playhead visible while the timeline is zoomed in."""
-        width = self.waveform.width()
+        width = self._time_width()
         if width <= 0 or self.view.seconds_per_pixel <= 0:
             return
         viewport_seconds = width * self.view.seconds_per_pixel
@@ -704,13 +696,17 @@ class MainWindow(QMainWindow):
         self.view.offset = max(0.0, min(max_offset, position - viewport_seconds * 0.5))
         self._sync_view()
 
+    def _time_width(self) -> int:
+        """Width of the part of the waveform that shows time, without the scale on the left."""
+        return max(1, self.waveform.width() - AXIS_WIDTH)
+
     @Slot()
     def _sync_view(self) -> None:
-        max_offset = max(0.0, self.view.duration - self.waveform.width() * self.view.seconds_per_pixel)
+        max_offset = max(0.0, self.view.duration - self._time_width() * self.view.seconds_per_pixel)
         self.view.offset = min(max_offset, self.view.offset)
         self.scrollbar.blockSignals(True)
         self.scrollbar.setRange(0, round(max_offset * 1000))
-        self.scrollbar.setPageStep(round(self.waveform.width() * self.view.seconds_per_pixel * 1000))
+        self.scrollbar.setPageStep(round(self._time_width() * self.view.seconds_per_pixel * 1000))
         self.scrollbar.setValue(round(self.view.offset * 1000))
         self.scrollbar.blockSignals(False)
         self.ruler.rebuild()
@@ -718,29 +714,29 @@ class MainWindow(QMainWindow):
 
     @Slot(float, float)
     def _zoom_requested(self, factor: float, x: float) -> None:
-        self.view.zoom(factor, max(0.0, x), self.waveform.width())
+        self.view.zoom(factor, max(0.0, x), self._time_width())
         self._sync_view()
 
     @Slot(bool)
     def _zoom_in(self, checked: bool = False) -> None:
         del checked
-        self._zoom_requested(2.0, self.waveform.width() / 2)
+        self._zoom_requested(2.0, self._time_width() / 2)
 
     @Slot(bool)
     def _zoom_out(self, checked: bool = False) -> None:
         del checked
-        self._zoom_requested(0.5, self.waveform.width() / 2)
+        self._zoom_requested(0.5, self._time_width() / 2)
 
     @Slot(bool)
     def _fit_selection(self, checked: bool = False) -> None:
         del checked
-        self.view.fit(*self.selection, self.waveform.width())
+        self.view.fit(*self.selection, self._time_width())
         self._sync_view()
 
     @Slot(bool)
     def _fit_project(self, checked: bool = False) -> None:
         del checked
-        self.view.fit(0.0, self.view.duration, self.waveform.width())
+        self.view.fit(0.0, self.view.duration, self._time_width())
         self._sync_view()
 
     @Slot(int)
